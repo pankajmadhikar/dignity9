@@ -44,10 +44,12 @@ const empty: FormValues = {
 export function PatientForm({
   initial,
   patientId,
+  canEditHistory = false,
   onSaved,
 }: {
   initial?: Partial<FormValues>;
   patientId?: string;
+  canEditHistory?: boolean;
   onSaved: (patient: Patient) => void;
 }) {
   const [error, setError] = useState('');
@@ -134,9 +136,9 @@ export function PatientForm({
       <Field label="Allergies">
         <TextInput {...form.register('allergies')} placeholder="None recorded" />
       </Field>
-      <Field label="Medical history, if provided">
+      {canEditHistory && <Field label="Medical history, if provided">
         <TextArea {...form.register('medicalHistory')} />
-      </Field>
+      </Field>}
       <div className="flex flex-wrap gap-4 text-sm">
         <label className="flex items-center gap-2">
           <input type="checkbox" {...form.register('consentWhatsapp')} />

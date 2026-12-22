@@ -1,12 +1,14 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
-import { clinicToday, dateFromYmd } from '../../utils/domain';
-import { audit, clientIp, emitQueue, HttpError, prisma } from '../../lib';
+import { bmi, clinicToday, dateFromYmd, fahrenheitToCelsius, vitalError } from '../../utils/domain';
+import { audit, clientIp, emitQueue, HttpError, persistVitalAlerts, prisma } from '../../lib';
 import { scheduleFollowUpReminder } from '../../jobs/reminders';
 import { authed, canViewClinical, parse, requireAuth, requireRole, wrap } from '../../middleware/auth';
 import { consultationBody } from '../../utils/schemas';
 import { snapshot, ownVisit, assertDoctorOwns } from './shared';
+import { prescriptionPrintData } from '../prescriptions/pdf';
+import { vitalBody } from '../vitals/schema';
 
 const router = Router();
 router.use(requireAuth);
@@ -36,7 +38,7 @@ router.get(
         (entry.status === 'IN_CONSULTATION' || entry.status === 'CALLED') && entry.visit.doctorId === user.id,
     );
     const waiting = entries
-      .filter((entry) => ['WAITING', 'REGISTERED'].includes(entry.status))
+      .filter((entry) => ['WAITING', 'REGISTERED'].includes(entry.status) && (!entry.visit.doctorId || entry.visit.doctorId === user.id))
       .sort((a, b) => (a.priority === b.priority ? a.position - b.position : a.priority === 'EMERGENCY' ? -1 : 1));
     const [reportReviews, followUps, alerts] = await Promise.all([
       prisma.labReport.findMany({
@@ -118,7 +120,12 @@ router.get(
     res.json({
       access: clinical ? 'clinical' : user.role === 'LAB' ? 'laboratory' : 'operational',
       visit: {
-        ...visit,
+        id: visit.id,
+        createdAt: visit.createdAt,
+        chiefComplaint: visit.chiefComplaint,
+        doctor: visit.doctor,
+        queue: visit.queue,
+        vitals: visit.vitals,
         patient: {
           ...visit.patient,
           medicalHistory: clinical ? visit.patient.medicalHistory : null,
@@ -133,6 +140,10 @@ router.get(
             }))
           : visit.prescriptions,
         alerts: visit.alerts,
+        labOrders: visit.labOrders.map(({ reports, ...order }) => ({
+          ...order,
+          reports: clinical || user.role === 'LAB' ? reports : [],
+        })),
       },
       history: history.map((item) => ({
         id: item.id,
@@ -155,14 +166,51 @@ router.put(
   wrap(async (req, res) => {
     const user = authed(req);
     const body = parse(consultationBody, req.body);
-    const visit = await ownVisit(user.clinicId, req.params.id);
-    assertDoctorOwns(user.id, visit.doctorId);
-    if (visit.consultation?.status === 'FINALIZED') {
-      throw new HttpError(400, 'This record is finalized. Save a correction with a reason instead.');
-    }
-    await saveConsultation(user, visit, body, false, clientIp(req));
+    await saveConsultation(user, req.params.id, body, false, clientIp(req));
     emitQueue(req.app, user.clinicId);
-    res.json(await presentSaved(user.clinicId, visit.id));
+    res.json(await presentSaved(user.clinicId, req.params.id));
+  }),
+);
+
+router.post(
+  '/visits/:id/vitals',
+  requireRole('DOCTOR'),
+  wrap(async (req, res) => {
+    const user = authed(req);
+    const body = parse(vitalBody, req.body);
+    const error = vitalError(body);
+    if (error) throw new HttpError(400, error);
+    const { temperatureF, source, ...measurements } = body;
+    const readings = [body.systolic, body.diastolic, body.pulse, body.weightKg, body.heightCm, body.glucose, body.spo2, temperatureF];
+    if (readings.every((value) => value == null)) throw new HttpError(400, 'Enter at least one measurement');
+    const vital = await prisma.$transaction(async (tx) => {
+      const visit = await tx.visit.findFirst({
+        where: { id: req.params.id, clinicId: user.clinicId },
+        include: { queue: true },
+      });
+      if (!visit) throw new HttpError(404, 'Visit not found');
+      if (visit.doctorId !== user.id || visit.queue?.status !== 'IN_CONSULTATION') {
+        throw new HttpError(409, 'Start this consultation before recording vitals');
+      }
+      const created = await tx.vital.create({
+        data: {
+          ...measurements,
+          visitId: visit.id,
+          recordedById: user.id,
+          source: source ?? 'STAFF',
+          temperatureC: temperatureF == null ? null : fahrenheitToCelsius(temperatureF),
+          bmi: bmi(body.weightKg, body.heightCm),
+        },
+      });
+      await persistVitalAlerts(tx, { clinicId: user.clinicId, patientId: visit.patientId, visitId: visit.id, vitalId: created.id, reading: created });
+      await audit(tx, {
+        clinicId: user.clinicId, userId: user.id, action: 'vitals.record', entityType: 'Vital',
+        entityId: created.id, metadata: { visitId: visit.id }, ip: clientIp(req),
+      });
+      return created;
+    }, { isolationLevel: 'Serializable' });
+    emitQueue(req.app, user.clinicId);
+    res.status(201).json({ vital });
   }),
 );
 
@@ -172,25 +220,9 @@ router.post(
   wrap(async (req, res) => {
     const user = authed(req);
     const body = parse(consultationBody, req.body);
-    const visit = await ownVisit(user.clinicId, req.params.id);
-    assertDoctorOwns(user.id, visit.doctorId);
-    if (visit.consultation?.status === 'FINALIZED' && !body.reason) {
-      throw new HttpError(400, 'Add the reason for correcting this finalized record');
-    }
-    if (visit.consultation?.status !== 'FINALIZED') {
-      const other = await prisma.queueEntry.findFirst({
-        where: {
-          clinicId: user.clinicId,
-          status: 'IN_CONSULTATION',
-          visit: { doctorId: user.id },
-          ...(visit.queue ? { id: { not: visit.queue.id } } : {}),
-        },
-      });
-      if (other) throw new HttpError(409, 'Finish the current consultation before completing another');
-    }
-    await saveConsultation(user, visit, body, true, clientIp(req));
+    await saveConsultation(user, req.params.id, body, true, clientIp(req));
     emitQueue(req.app, user.clinicId);
-    res.json(await presentSaved(user.clinicId, visit.id));
+    res.json(await presentSaved(user.clinicId, req.params.id));
   }),
 );
 
@@ -206,17 +238,27 @@ async function presentSaved(clinicId: string, visitId: string) {
 }
 
 type ConsultInput = z.infer<typeof consultationBody>;
-type VisitRecord = Awaited<ReturnType<typeof ownVisit>>;
-
 async function saveConsultation(
-  user: { id: string; clinicId: string },
-  visit: VisitRecord,
+  user: { id: string; clinicId: string; name: string; specialty: string | null; registrationNo: string | null },
+  visitId: string,
   body: ConsultInput,
   finalize: boolean,
   ip: string | null,
 ) {
   const followUpDate = body.followUpDate ? dateFromYmd(body.followUpDate) : body.followUpDate === null ? null : undefined;
-  await prisma.$transaction(async (tx) => {
+  const taskId = await prisma.$transaction(async (tx) => {
+    const visit = await ownVisit(user.clinicId, visitId, tx);
+    const previous = visit.consultation;
+    assertDoctorOwns(user.id, visit.doctorId);
+    if (body.expectedUpdatedAt !== undefined && body.expectedUpdatedAt !== (previous?.updatedAt.toISOString() ?? null)) {
+      throw new HttpError(409, 'This consultation changed since it was opened. Reload it before saving.');
+    }
+    if (previous?.status === 'FINALIZED') {
+      if (!finalize) throw new HttpError(409, 'This record is finalized. Save a correction instead.');
+      if (!body.reason || body.reason.length < 5) throw new HttpError(400, 'Add the reason for correcting this finalized record');
+    } else if (visit.queue && (visit.queue.status !== 'IN_CONSULTATION' || visit.doctorId !== user.id)) {
+      throw new HttpError(409, 'Start this consultation before saving');
+    }
     if (body.chiefComplaint !== undefined) {
       await tx.visit.update({
         where: { id: visit.id },
@@ -226,10 +268,12 @@ async function saveConsultation(
       await tx.visit.update({ where: { id: visit.id }, data: { doctorId: user.id } });
     }
 
-    const previous = visit.consultation;
+    const labTests = body.labTests ?? previous?.draftLabTests ?? [];
     const data = {
       doctorId: user.id,
       symptoms: body.symptoms === undefined ? previous?.symptoms ?? null : body.symptoms,
+      symptomDuration: body.symptomDuration === undefined ? previous?.symptomDuration ?? null : body.symptomDuration,
+      draftLabTests: finalize ? [] : labTests,
       examination: body.examination === undefined ? previous?.examination ?? null : body.examination,
       diagnosis: body.diagnosis === undefined ? previous?.diagnosis ?? null : body.diagnosis,
       clinicalNotes: body.clinicalNotes === undefined ? previous?.clinicalNotes ?? null : body.clinicalNotes,
@@ -248,10 +292,20 @@ async function saveConsultation(
               : undefined
             : undefined,
     };
+    if (finalize && ![data.diagnosis, data.symptoms, data.examination, data.clinicalNotes, data.treatmentPlan,
+      body.chiefComplaint ?? visit.chiefComplaint].some(Boolean)) {
+      throw new HttpError(400, 'Record a clinical finding or complaint before completing the visit');
+    }
 
     const consultation = previous
       ? await tx.consultation.update({ where: { id: previous.id }, data })
       : await tx.consultation.create({ data: { visitId: visit.id, ...data } });
+    if (finalize && previous?.status !== 'FINALIZED') {
+      await tx.consultation.update({
+        where: { id: consultation.id },
+        data: { originalSnapshot: snapshot(consultation) },
+      });
+    }
 
     if (finalize && previous?.status === 'FINALIZED') {
       await tx.amendment.create({
@@ -268,7 +322,8 @@ async function saveConsultation(
     }
 
     if (body.items || body.prescriptionNotes !== undefined || finalize) {
-      const items = (body.items ?? []).map((item, index) => ({
+      const latest = visit.prescriptions[0];
+      const items = (body.items ?? latest?.items ?? []).map((item, index) => ({
         medicineName: item.medicineName,
         formulation: item.formulation ?? null,
         strength: item.strength ?? null,
@@ -278,14 +333,27 @@ async function saveConsultation(
         duration: item.duration ?? null,
         quantity: item.quantity ?? null,
         instructions: item.instructions ?? null,
+        mealTiming: item.mealTiming ?? null,
         sortOrder: index,
       }));
-      const latest = visit.prescriptions[0];
-      const shared = {
-        doctorId: user.id,
+      const tests = new Map(visit.labOrders.map((order) => [order.testName.toLowerCase(), order.testName]));
+      for (const name of labTests) if (!tests.has(name.toLowerCase())) tests.set(name.toLowerCase(), name);
+      const version = latest?.status === 'APPROVED' && finalize ? latest.version + 1 : latest?.version ?? 1;
+      const prescriptionFields = {
         diagnosis: data.diagnosis,
         notes: body.prescriptionNotes === undefined ? latest?.notes ?? null : body.prescriptionNotes,
         followUpDate: data.followUpDate,
+        followUpInstructions: data.followUpInstructions,
+      };
+      const shared = {
+        doctorId: user.id,
+        ...prescriptionFields,
+        printSnapshot: finalize ? prescriptionPrintData(
+          { ...prescriptionFields, version },
+          { ...visit, labOrders: [...tests.values()].map((testName) => ({ testName })) },
+          user,
+          items,
+        ) as Prisma.InputJsonValue : undefined,
       };
       const shouldWrite = finalize || items.length > 0 || Boolean(shared.notes) || latest;
       if (shouldWrite && !latest) {
@@ -324,10 +392,10 @@ async function saveConsultation(
       }
     }
 
-    if (finalize && body.labTests?.length) {
+    if (finalize && labTests.length) {
       const existing = await tx.labOrder.findMany({ where: { visitId: visit.id } });
       const have = new Set(existing.map((order) => order.testName.toLowerCase()));
-      for (const testName of body.labTests) {
+      for (const testName of labTests) {
         if (have.has(testName.toLowerCase())) continue;
         await tx.labOrder.create({
           data: {
@@ -343,17 +411,25 @@ async function saveConsultation(
       }
     }
 
-    if (finalize && data.followUpDate) {
+    let scheduledTaskId: string | null = null;
+    if (finalize && body.followUpDate !== undefined && data.followUpDate) {
       const openTask = await tx.followUpTask.findFirst({
         where: { visitId: visit.id, status: { in: ['PENDING', 'RESCHEDULED'] } },
       });
       if (openTask) {
-        await tx.followUpTask.update({
+        const dateChanged = openTask.dueDate.getTime() !== data.followUpDate.getTime();
+        const updated = await tx.followUpTask.update({
           where: { id: openTask.id },
-          data: { dueDate: data.followUpDate, instructions: data.followUpInstructions, doctorId: user.id },
+          data: {
+            dueDate: data.followUpDate,
+            instructions: data.followUpInstructions,
+            doctorId: user.id,
+            reminderVersion: dateChanged ? { increment: 1 } : undefined,
+          },
         });
+        if (dateChanged) scheduledTaskId = updated.id;
       } else {
-        await tx.followUpTask.create({
+        const created = await tx.followUpTask.create({
           data: {
             clinicId: user.clinicId,
             patientId: visit.patientId,
@@ -363,7 +439,14 @@ async function saveConsultation(
             instructions: data.followUpInstructions,
           },
         });
+        scheduledTaskId = created.id;
       }
+    }
+    if (finalize && body.followUpDate === null) {
+      await tx.followUpTask.updateMany({
+        where: { visitId: visit.id, status: { in: ['PENDING', 'RESCHEDULED'] } },
+        data: { status: 'CANCELLED', resolvedAt: new Date(), resolvedById: user.id },
+      });
     }
 
     if (finalize && previous?.status !== 'FINALIZED' && visit.queue && !['COMPLETED', 'CANCELLED', 'NO_SHOW'].includes(visit.queue.status)) {
@@ -383,15 +466,9 @@ async function saveConsultation(
       metadata: { visitId: visit.id, reason: body.reason ?? null },
       ip,
     });
-  });
-
-  if (finalize && body.followUpDate) {
-    const task = await prisma.followUpTask.findFirst({
-      where: { visitId: visit.id, status: { in: ['PENDING', 'RESCHEDULED'] } },
-      orderBy: { updatedAt: 'desc' },
-    });
-    if (task) await scheduleFollowUpReminder(task.id);
-  }
+    return scheduledTaskId;
+  }, { isolationLevel: 'Serializable' });
+  if (taskId) await scheduleFollowUpReminder(taskId);
 }
 
 router.post(

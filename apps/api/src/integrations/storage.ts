@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { env } from '../config/env';
 import { HttpError } from '../utils/errors';
@@ -65,6 +65,15 @@ export async function writeStoredFile(storageKey: string, body: Buffer, mimeType
   }
   ensureStorage();
   fs.writeFileSync(resolveStorageFile(storageKey), body);
+}
+
+export async function deleteStoredFile(storageKey: string) {
+  assertStorageKey(storageKey);
+  if (env.STORAGE_DRIVER === 's3') {
+    await s3().send(new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: storageKey }));
+    return;
+  }
+  await fs.promises.rm(resolveStorageFile(storageKey), { force: true });
 }
 
 export async function signedDownloadUrl(storageKey: string, fileName: string) {

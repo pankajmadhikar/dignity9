@@ -15,6 +15,7 @@ import prescriptionRoutes from './modules/prescriptions/routes';
 import laboratoryRoutes from './modules/laboratory/routes';
 import followUpRoutes from './modules/follow-ups/routes';
 import clinicRoutes from './modules/clinics/routes';
+import catalogueRoutes from './modules/clinics/catalogue';
 import userRoutes from './modules/users/routes';
 import auditRoutes from './modules/audit/routes';
 import appointmentRoutes from './modules/appointments/routes';
@@ -34,6 +35,10 @@ export function createApp() {
   app.use(cors({ origin: [env.WEB_ORIGIN], credentials: true }));
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -51,6 +56,7 @@ export function createApp() {
   app.use('/api', followUpRoutes);
   app.use('/api', shareRoutes);
   app.use('/api', clinicRoutes);
+  app.use('/api', catalogueRoutes);
   app.use('/api', userRoutes);
   app.use('/api', auditRoutes);
 
@@ -61,6 +67,14 @@ export function createApp() {
     }
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       res.status(409).json({ error: 'This record already exists' });
+      return;
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+      res.status(409).json({ error: 'Another staff member updated this record. Refresh and try again.' });
+      return;
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+      res.status(404).json({ error: 'This record is no longer available in the requested state' });
       return;
     }
     if (error instanceof multer.MulterError) {

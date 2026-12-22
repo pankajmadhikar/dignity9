@@ -15,6 +15,7 @@ export function LabsPage() {
   const orders = labs.data?.orders ?? [];
   const [error, setError] = useState('');
   const [note, setNote] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
 
   return (
     <div className="mx-auto max-w-3xl space-y-3">
@@ -42,6 +43,30 @@ export function LabsPage() {
                   {report.fileName}
                 </a>
                 <span className="text-xs text-slate-500">{report.laboratory} · {formatWhen(report.reportedAt)} {report.reviewedAt ? '· reviewed' : '· awaiting review'}</span>
+                {user?.role === 'DOCTOR' && !report.reviewedAt && (
+                  <div className="w-full space-y-2">
+                    <TextArea aria-label={`Review note for ${report.fileName}`} placeholder="Review note" value={note[report.id] ?? ''} onChange={(event) => setNote({ ...note, [report.id]: event.target.value })} />
+                    <Button variant="secondary" disabled={busy} onClick={async () => {
+                      setBusy(true);
+                      setError('');
+                      try {
+                        await api(`/api/lab-reports/${report.id}/review`, {
+                          method: 'POST',
+                          body: JSON.stringify({ note: note[report.id] ?? '' }),
+                        });
+                        await Promise.all([
+                          queryClient.invalidateQueries({ queryKey: ['labs'] }),
+                          queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+                          queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+                        ]);
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : 'Could not review the report');
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}>Mark this report reviewed</Button>
+                  </div>
+                )}
               </li>
             ))}
           </ul>
@@ -51,38 +76,23 @@ export function LabsPage() {
               event.preventDefault();
               const form = event.currentTarget;
               const data = new FormData(form);
+              setBusy(true);
+              setError('');
               try {
                 await api(`/api/lab-orders/${order.id}/report`, { method: 'POST', body: data });
                 form.reset();
                 await queryClient.invalidateQueries({ queryKey: ['labs'] });
               } catch (err) {
                 setError(err instanceof Error ? err.message : 'Upload failed');
+              } finally {
+                setBusy(false);
               }
             }}
           >
             <input name="file" type="file" accept="application/pdf,image/png,image/jpeg,image/webp" required className="text-sm" />
             <TextInput name="laboratory" placeholder="Laboratory name" className="max-w-48" />
-            <Button>Upload report</Button>
+            <Button disabled={busy}>Upload report</Button>
           </form>
-          {user?.role === 'DOCTOR' && order.reports.some((report) => !report.reviewedAt) && (
-            <div className="mt-3 space-y-2">
-              <TextArea placeholder="Review note" value={note[order.id] ?? ''} onChange={(event) => setNote({ ...note, [order.id]: event.target.value })} />
-              <Button
-                variant="secondary"
-                onClick={async () => {
-                  const report = order.reports.find((item) => !item.reviewedAt);
-                  if (!report) return;
-                  await api(`/api/lab-reports/${report.id}/review`, {
-                    method: 'POST',
-                    body: JSON.stringify({ note: note[order.id] ?? '' }),
-                  });
-                  await queryClient.invalidateQueries({ queryKey: ['labs'] });
-                }}
-              >
-                Mark reviewed
-              </Button>
-            </div>
-          )}
         </Card>
       ))}
     </div>

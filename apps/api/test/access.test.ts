@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
 import { DEFAULT_ALERT_RULES } from '../src/utils/domain';
 import { hashPassword, prisma } from '../src/lib';
+import { processFollowUpReminder } from '../src/jobs/reminders';
 
 const app = createApp();
 const password = 'Clinic#2026';
@@ -180,5 +181,84 @@ describe('clinic access boundaries', () => {
     expect(crossed.status).toBe(404);
     const crossedFile = await outsider.get(`/api/lab-reports/${uploaded.body.report.id}/file`);
     expect(crossedFile.status).toBe(404);
+  });
+
+  it('preserves a consultation draft and shares only reviewed reports present when a link was issued', async () => {
+    const desk = await login('reception@test.clinic');
+    const doctor = await login('doctor@test.clinic');
+    const lab = await login('lab@test.clinic');
+    const created = await desk.post('/api/patients').send({
+      fullName: 'Fictional Demo Patient',
+      sex: 'UNDISCLOSED',
+      mobile: '9234567012',
+      ageYears: 35,
+    });
+    const patientId = created.body.patient.id;
+    const edit = await desk.patch(`/api/patients/${patientId}`).send({ dateOfBirth: null, ageYears: 36 });
+    expect(edit.body.patient.ageYears).toBe(36);
+    const queued = await desk.post('/api/queue').send({ patientId, chiefComplaint: 'Fictional intake' });
+    const visitId = queued.body.entry.visit.id;
+    expect((await doctor.post(`/api/visits/${visitId}/finalize`).send({ diagnosis: 'Demo only' })).status).toBe(409);
+    expect((await doctor.post(`/api/queue/${queued.body.entry.id}/start`)).status).toBe(200);
+    expect((await doctor.post(`/api/visits/${visitId}/vitals`).send({ heightCm: 160, weightKg: 60 })).status).toBe(201);
+    const draft = await doctor.put(`/api/visits/${visitId}/consultation`).send({
+      expectedUpdatedAt: null,
+      symptoms: 'Demo symptom',
+      symptomDuration: '2 days',
+      labTests: ['Demo test'],
+      items: [{ medicineName: 'Fictional teaching item', formulation: 'Tablet', mealTiming: 'AFTER_FOOD' }],
+    });
+    expect(draft.body.consultation.draftLabTests).toEqual(['Demo test']);
+    const approved = await doctor.post(`/api/visits/${visitId}/finalize`).send({
+      expectedUpdatedAt: draft.body.consultation.updatedAt,
+      diagnosis: 'Demo only',
+    });
+    expect(approved.status).toBe(200);
+    expect(approved.body.prescriptions[0].items[0].mealTiming).toBe('AFTER_FOOD');
+    expect(approved.body.prescriptions[0].printSnapshot.tests).toEqual(['Demo test']);
+    const orderId = approved.body.labOrders[0].id;
+    async function upload(name: string) {
+      const file = Buffer.from(`%PDF-1.4\n% Fictional ${name}\n%%EOF`);
+      const uploaded = await lab.post(`/api/lab-orders/${orderId}/report`)
+        .attach('file', file, { filename: `${name}.pdf`, contentType: 'application/pdf' });
+      expect(uploaded.status).toBe(201);
+      return uploaded.body.report.id as string;
+    }
+    const first = await upload('first');
+    const second = await upload('second');
+    const review = await doctor.post(`/api/lab-reports/${first}/review`).send({});
+    expect(review.status).toBe(200);
+    const labs = await doctor.get('/api/labs');
+    expect(labs.body.orders.find((order: { id: string }) => order.id === orderId).status).toBe('REPORT_AVAILABLE');
+    const shared = await desk.post(`/api/patients/${patientId}/share-links`).send({});
+    expect(shared.status).toBe(201);
+    const portalPath = `/api${shared.body.path}`;
+    expect((await request(app).get(portalPath)).body.reports.map((report: { id: string }) => report.id)).toEqual([first]);
+    expect((await request(app).get(`${portalPath}/reports/${second}/file`)).status).toBe(404);
+    expect((await doctor.post(`/api/lab-reports/${second}/review`).send({})).status).toBe(200);
+    expect((await request(app).get(`${portalPath}/reports/${second}/file`)).status).toBe(404);
+    await desk.delete(`/api/patients/${patientId}/share-links/${shared.body.id}`).expect(204);
+    expect((await request(app).get(portalPath)).status).toBe(404);
+  });
+
+  it('ignores stale reminders after a follow-up moves and records the current occurrence once', async () => {
+    const desk = await login('reception@test.clinic');
+    const doctor = await login('doctor@test.clinic');
+    const created = await desk.post('/api/patients').send({
+      fullName: 'Fictional Follow-Up Patient', sex: 'UNDISCLOSED', mobile: '9234567013', ageYears: 35,
+    });
+    const queued = await desk.post('/api/queue').send({ patientId: created.body.patient.id, chiefComplaint: 'Fictional follow-up intake' });
+    const visitId = queued.body.entry.visit.id;
+    await doctor.post(`/api/queue/${queued.body.entry.id}/start`).expect(200);
+    await doctor.post(`/api/visits/${visitId}/finalize`).send({ followUpDate: '2026-12-30' }).expect(200);
+    const task = await prisma.followUpTask.findFirstOrThrow({ where: { visitId } });
+    await desk.patch(`/api/tasks/${task.id}`).send({ status: 'RESCHEDULED', followUpDate: '2027-01-05' }).expect(200);
+    await processFollowUpReminder(task.id, '2026-12-30', 0);
+    expect(await prisma.notification.count({ where: { followUpTaskId: task.id } })).toBe(0);
+    await processFollowUpReminder(task.id, '2027-01-05', 1);
+    await processFollowUpReminder(task.id, '2027-01-05', 1);
+    const notifications = await prisma.notification.findMany({ where: { followUpTaskId: task.id } });
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0].status).toBe('SKIPPED');
   });
 });

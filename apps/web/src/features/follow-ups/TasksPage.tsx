@@ -5,7 +5,7 @@ import { api } from '@/services/api';
 import { useServerQuery } from '@/hooks/use-server-query';
 import { formatDay, formatMobile, formatWhen, statusLabel, todayYmd } from '@/lib/format';
 import type { FollowUp, LabReport } from '@/types';
-import { Badge, Button, Card, TextInput } from '@/components/ui';
+import { Badge, Banner, Button, Card, TextInput } from '@/components/ui';
 
 type Tasks = {
   followUps: FollowUp[];
@@ -17,10 +17,20 @@ export function TasksPage() {
   const tasksQuery = useServerQuery<Tasks>(['tasks'], '/api/tasks');
   const tasks = tasksQuery.data;
   const [dates, setDates] = useState<Record<string, string>>({});
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
   async function update(id: string, status: string, followUpDate?: string) {
-    await api(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify({ status, followUpDate }) });
-    await queryClient.invalidateQueries({ queryKey: ['tasks'] });
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify({ status, followUpDate }) });
+      await queryClient.invalidateQueries({ queryKey: ['tasks'] });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update the follow-up');
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (tasksQuery.isError) return <p className="text-sm text-rose-800">Could not load tasks.</p>;
@@ -30,6 +40,7 @@ export function TasksPage() {
     <div className="mx-auto grid max-w-5xl gap-5 lg:grid-cols-2">
       <Card className="p-5">
         <h2 className="font-serif text-2xl">Follow-ups</h2>
+        {error && <Banner>{error}</Banner>}
         <ul className="mt-3 space-y-4">
           {tasks.followUps.map((task) => (
             <li key={task.id} className="border-t border-line pt-3">
@@ -40,11 +51,11 @@ export function TasksPage() {
               <div className="text-sm text-slate-500">{formatDay(task.dueDate)} · {formatMobile(task.patient?.mobile)} · {task.doctor?.name}</div>
               {task.instructions && <p className="text-sm">{task.instructions}</p>}
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <Button variant="secondary" onClick={() => void update(task.id, 'COMPLETED')}>Done</Button>
-                <Button variant="ghost" onClick={() => void update(task.id, 'UNREACHABLE')}>Unreachable</Button>
-                <Button variant="ghost" onClick={() => void update(task.id, 'DECLINED')}>Declined</Button>
-                <TextInput type="date" className="max-w-40" value={dates[task.id] ?? todayYmd()} onChange={(event) => setDates({ ...dates, [task.id]: event.target.value || todayYmd() })} />
-                <Button variant="secondary" onClick={() => void update(task.id, 'RESCHEDULED', dates[task.id] || todayYmd())}>
+                <Button variant="secondary" disabled={busy} onClick={() => void update(task.id, 'COMPLETED')}>Done</Button>
+                <Button variant="ghost" disabled={busy} onClick={() => void update(task.id, 'UNREACHABLE')}>Unreachable</Button>
+                <Button variant="ghost" disabled={busy} onClick={() => void update(task.id, 'DECLINED')}>Declined</Button>
+                <TextInput aria-label={`Reschedule ${task.patient?.fullName ?? 'patient'}`} type="date" min={todayYmd()} className="max-w-40" value={dates[task.id] ?? ''} onChange={(event) => setDates({ ...dates, [task.id]: event.target.value })} />
+                <Button variant="secondary" disabled={busy || !dates[task.id] || dates[task.id] < todayYmd()} onClick={() => void update(task.id, 'RESCHEDULED', dates[task.id])}>
                   Move to this date
                 </Button>
               </div>

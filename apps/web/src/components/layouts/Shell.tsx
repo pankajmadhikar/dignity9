@@ -92,6 +92,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
             {link.label}
           </NavLink>
         ))}
+        <button className="shrink-0 rounded-lg px-3 py-2 text-xs text-slate-600" onClick={() => setPasswordOpen(true)}>
+          Password
+        </button>
         <button className="shrink-0 rounded-lg px-3 py-2 text-xs text-slate-600" onClick={() => void logout()}>
           Sign out
         </button>
@@ -102,7 +105,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
 }
 
 function PasswordDialog({ onClose }: { onClose: () => void }) {
-  const { logout } = useAuth();
+  const { endSession } = useAuth();
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [error, setError] = useState('');
@@ -118,7 +121,7 @@ function PasswordDialog({ onClose }: { onClose: () => void }) {
           setError('');
           try {
             await api('/api/auth/password', { method: 'POST', body: JSON.stringify({ current, next }) });
-            await logout();
+            endSession();
           } catch (err) {
             setError(err instanceof Error ? err.message : 'Could not change the password');
             setBusy(false);

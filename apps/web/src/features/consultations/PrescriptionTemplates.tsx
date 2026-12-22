@@ -1,0 +1,86 @@
+import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { Banner, Button, Field, Select, TextInput } from '@/components/ui';
+import { api } from '@/services/api';
+import type { RxItem } from '@/types';
+
+type Template = { id: string; name: string; items: RxItem[]; advice: string | null };
+
+export function PrescriptionTemplates({ items, onApply }: { items: RxItem[]; onApply: (template: Template) => void }) {
+  const templates = useQuery({
+    queryKey: ['prescription-templates'],
+    queryFn: () => api<{ templates: Template[] }>('/api/prescription-templates'),
+  });
+  const [selection, setSelection] = useState('');
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const chosen = templates.data?.templates.find((template) => template.id === selection);
+  const medicines = items.filter((item) => item.medicineName.trim());
+
+  return (
+    <details className="rounded-xl border border-line bg-white p-3">
+      <summary className="cursor-pointer text-sm font-medium">Clinic prescription templates</summary>
+      <div className="mt-3 space-y-3">
+        {(error || templates.error) && <Banner>{error || templates.error?.message}</Banner>}
+        {message && <Banner tone="info">{message}</Banner>}
+        <div className="flex flex-wrap items-end gap-2">
+          <Field label="Choose a template">
+            <Select value={selection} onChange={(event) => setSelection(event.target.value)}>
+              <option value="">Choose…</option>
+              {templates.data?.templates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
+            </Select>
+          </Field>
+          <Button variant="secondary" disabled={!chosen || busy} onClick={() => {
+            if (chosen && (medicines.length === 0 || window.confirm('Replace the medicines in this draft with the template?'))) {
+              onApply(chosen);
+              setMessage('Template applied. Check every medicine for this patient before approval.');
+            }
+          }}>Apply</Button>
+          <Button variant="ghost" disabled={!chosen || busy} onClick={async () => {
+            if (!chosen || !window.confirm(`Delete the clinic template “${chosen.name}”?`)) return;
+            setBusy(true);
+            setError('');
+            setMessage('');
+            try {
+              await api(`/api/prescription-templates/${chosen.id}`, { method: 'DELETE' });
+              setSelection('');
+              await templates.refetch();
+            } catch (err) {
+              setError(err instanceof Error ? err.message : 'Could not delete this template');
+            } finally {
+              setBusy(false);
+            }
+          }}>Delete template</Button>
+        </div>
+        <form className="flex flex-wrap items-end gap-2" onSubmit={async (event) => {
+          event.preventDefault();
+          setBusy(true);
+          setError('');
+          setMessage('');
+          try {
+            const { template } = await api<{ template: Template }>('/api/prescription-templates', {
+              method: 'POST',
+              body: JSON.stringify({ name, items: medicines }),
+            });
+            setName('');
+            setSelection(template.id);
+            setMessage('Medicine template saved.');
+            await templates.refetch();
+          } catch (err) {
+            setError(err instanceof Error ? err.message : 'Could not save this template');
+          } finally {
+            setBusy(false);
+          }
+        }}>
+          <Field label="New template name">
+            <TextInput value={name} onChange={(event) => setName(event.target.value)} minLength={2} maxLength={80} required />
+          </Field>
+          <Button variant="secondary" disabled={busy || !medicines.length || name.trim().length < 2}>Save medicine rows</Button>
+        </form>
+        <p className="text-xs text-slate-500">Templates are shared with clinic doctors. Use a generic name and keep patient-specific information out of medicine instructions.</p>
+      </div>
+    </details>
+  );
+}

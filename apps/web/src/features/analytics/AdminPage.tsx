@@ -4,6 +4,7 @@ import { api } from '@/services/api';
 import { useAuth } from '@/features/auth/auth-context';
 import { formatWhen } from '@/lib/format';
 import { Banner, Button, Card, Field, Select, TextInput } from '@/components/ui';
+import { CatalogueEditor } from './CatalogueEditor';
 
 type Analytics = {
   visits: { today: number; week: number; month: number };
@@ -52,7 +53,7 @@ export function AdminPage() {
   const [rules, setRules] = useState<Rule[]>([]);
   const [error, setError] = useState('');
   const [clinicForm, setClinicForm] = useState({ name: '', address: '', phone: '', email: '', registrationNo: '' });
-  const [account, setAccount] = useState({ name: '', email: '', password: 'Clinic#2026', role: 'RECEPTIONIST', specialty: '' });
+  const [account, setAccount] = useState({ name: '', email: '', password: '', role: 'RECEPTIONIST', specialty: '', registrationNo: '' });
 
   useEffect(() => {
     if (clinic) {
@@ -168,6 +169,7 @@ export function AdminPage() {
           Save alert rules
         </Button>
       </Card>
+      <CatalogueEditor />
 
       {isAdmin && (
         <Card className="p-5">
@@ -179,12 +181,12 @@ export function AdminPage() {
               await api('/api/users', { method: 'POST', body: JSON.stringify(account) });
               const fresh = await api<{ users: Staff[] }>('/api/users');
               setStaff(fresh.users);
-              setAccount({ ...account, name: '', email: '' });
+              setAccount({ ...account, name: '', email: '', password: '', registrationNo: '' });
             }}
           >
             <Field label="Name"><TextInput value={account.name} onChange={(event) => setAccount({ ...account, name: event.target.value })} required /></Field>
             <Field label="Email"><TextInput type="email" value={account.email} onChange={(event) => setAccount({ ...account, email: event.target.value })} required /></Field>
-            <Field label="Temporary password"><TextInput value={account.password} onChange={(event) => setAccount({ ...account, password: event.target.value })} required /></Field>
+            <Field label="Initial password"><TextInput type="password" autoComplete="new-password" minLength={8} value={account.password} onChange={(event) => setAccount({ ...account, password: event.target.value })} required /></Field>
             <Field label="Role">
               <Select value={account.role} onChange={(event) => setAccount({ ...account, role: event.target.value })}>
                 <option value="RECEPTIONIST">Receptionist</option>
@@ -194,6 +196,7 @@ export function AdminPage() {
               </Select>
             </Field>
             <Field label="Specialty"><TextInput value={account.specialty} onChange={(event) => setAccount({ ...account, specialty: event.target.value })} /></Field>
+            {account.role === 'DOCTOR' && <Field label="Doctor registration number"><TextInput value={account.registrationNo} onChange={(event) => setAccount({ ...account, registrationNo: event.target.value })} /></Field>}
             <div className="flex items-end"><Button>Add staff</Button></div>
           </form>
           <ul className="mt-4 divide-y divide-line">

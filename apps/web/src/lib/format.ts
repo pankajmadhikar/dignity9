@@ -90,6 +90,8 @@ export function vitalSummary(vital?: Vital | null) {
   const temp = celsiusToFahrenheit(vital.temperatureC);
   if (temp) parts.push(`${temp}°F`);
   if (vital.glucose) parts.push(`${vital.glucose} mg/dL`);
+  if (vital.heightCm) parts.push(`${vital.heightCm} cm`);
+  if (vital.weightKg) parts.push(`${vital.weightKg} kg`);
   return parts.join(' · ') || 'Vitals recorded';
 }
 

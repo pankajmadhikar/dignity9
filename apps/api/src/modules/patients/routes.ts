@@ -1,13 +1,11 @@
 import { Router } from 'express';
 import type { Prisma, Role, Sex } from '@prisma/client';
-import { createHash } from 'crypto';
-import fs from 'fs';
 import { ageFromDob, dateFromYmd, normalizeMobile } from '../../utils/domain';
 import { audit, clientIp, HttpError, nextPatientCode, prisma, safeDownloadName } from '../../lib';
 import { readStoredFile } from '../../integrations/storage';
 import { authed, canViewClinical, parse, requireAuth, requireRole, wrap } from '../../middleware/auth';
 import { patientBody } from '../../utils/schemas';
-import { upload } from '../documents/upload';
+import { storeUpload, upload } from '../documents/upload';
 
 const router = Router();
 router.use(requireAuth);
@@ -57,7 +55,7 @@ export function presentPatient(patient: PatientRow, role: Role) {
   return {
     ...patient,
     ageYears: patient.dateOfBirth ? ageFromDob(patient.dateOfBirth) : patient.ageYears,
-    medicalHistory: role === 'LAB' ? null : patient.medicalHistory,
+    medicalHistory: canViewClinical(role) ? patient.medicalHistory : null,
   };
 }
 
@@ -111,6 +109,7 @@ router.post(
     const mobile = normalizeMobile(body.mobile);
     if (!mobile) throw new HttpError(400, 'Enter a valid 10-digit Indian mobile number');
     const dateOfBirth = body.dateOfBirth ? dateFromYmd(body.dateOfBirth) : null;
+    if (dateOfBirth && dateOfBirth.getTime() > Date.now()) throw new HttpError(400, 'Date of birth cannot be in the future');
     const ageYears = dateOfBirth ? null : (body.ageYears ?? null);
     if (!dateOfBirth && ageYears == null) throw new HttpError(400, 'Enter a date of birth or an age');
 
@@ -148,7 +147,7 @@ router.post(
           emergencyContactName: body.emergencyContactName ?? null,
           emergencyContactPhone: body.emergencyContactPhone ?? null,
           allergies: body.allergies ?? null,
-          medicalHistory: body.medicalHistory ?? null,
+          medicalHistory: canViewClinical(user.role) ? body.medicalHistory ?? null : null,
           consentWhatsapp: body.consentWhatsapp ?? false,
           consentSms: body.consentSms ?? false,
         },
@@ -190,6 +189,11 @@ router.get(
           doctor: { select: { id: true, name: true } },
           queue: { select: { status: true, tokenNumber: true, priority: true } },
           consultation: { select: { diagnosis: true, status: true, symptoms: true, treatmentPlan: true } },
+          prescriptions: {
+            where: { status: 'APPROVED' },
+            orderBy: { version: 'desc' },
+            select: { id: true, version: true, approvedAt: true },
+          },
         },
       }),
       prisma.document.findMany({
@@ -248,6 +252,7 @@ router.get(
         queue: visit.queue,
         diagnosis: clinical ? visit.consultation?.diagnosis ?? null : null,
         consultationStatus: clinical ? visit.consultation?.status ?? null : null,
+        prescriptions: user.role === 'LAB' ? [] : visit.prescriptions,
       })),
       documents,
       labOrders,
@@ -277,15 +282,18 @@ router.patch(
       if (!mobile) throw new HttpError(400, 'Enter a valid 10-digit Indian mobile number');
       data.mobile = mobile;
     }
-    if (body.dateOfBirth !== undefined) {
-      data.dateOfBirth = body.dateOfBirth ? dateFromYmd(body.dateOfBirth) : null;
-      if (body.dateOfBirth) data.ageYears = null;
-    }
-    if (body.ageYears !== undefined && body.dateOfBirth === undefined) data.ageYears = body.ageYears;
+    const dateOfBirth = body.dateOfBirth === undefined
+      ? existing.dateOfBirth
+      : body.dateOfBirth ? dateFromYmd(body.dateOfBirth) : null;
+    const ageYears = dateOfBirth ? null : body.ageYears === undefined ? existing.ageYears : body.ageYears;
+    if (dateOfBirth && dateOfBirth.getTime() > Date.now()) throw new HttpError(400, 'Date of birth cannot be in the future');
+    if (!dateOfBirth && ageYears == null) throw new HttpError(400, 'Enter a date of birth or an age');
+    if (body.dateOfBirth !== undefined) data.dateOfBirth = dateOfBirth;
+    if (body.ageYears !== undefined || dateOfBirth) data.ageYears = ageYears;
     for (const key of ['address', 'emergencyContactName', 'emergencyContactPhone', 'allergies'] as const) {
       if (body[key] !== undefined) data[key] = body[key];
     }
-    if (body.medicalHistory !== undefined) data.medicalHistory = body.medicalHistory;
+    if (canViewClinical(user.role) && body.medicalHistory !== undefined) data.medicalHistory = body.medicalHistory;
     if (body.consentWhatsapp !== undefined) data.consentWhatsapp = body.consentWhatsapp;
     if (body.consentSms !== undefined) data.consentSms = body.consentSms;
 
@@ -325,27 +333,31 @@ router.post(
       if (!visit) throw new HttpError(400, 'That visit does not belong to this patient');
     }
     const docType = String(req.body.docType || 'OTHER').slice(0, 40);
-    const document = await prisma.document.create({
-      data: {
+    const file = req.file;
+    const document = await storeUpload(file, (storageKey) => prisma.$transaction(async (tx) => {
+      const created = await tx.document.create({
+        data: {
+          clinicId: user.clinicId,
+          patientId: patient.id,
+          visitId,
+          docType,
+          fileName: file.originalname.slice(0, 180),
+          storageKey,
+          mimeType: file.mimetype,
+          uploadedById: user.id,
+        },
+      });
+      await audit(tx, {
         clinicId: user.clinicId,
-        patientId: patient.id,
-        visitId,
-        docType,
-        fileName: req.file.originalname.slice(0, 180),
-        storageKey: req.file.filename,
-        mimeType: req.file.mimetype,
-        uploadedById: user.id,
-      },
-    });
-    await audit(prisma, {
-      clinicId: user.clinicId,
-      userId: user.id,
-      action: 'document.upload',
-      entityType: 'Document',
-      entityId: document.id,
-      metadata: { patientId: patient.id, docType },
-      ip: clientIp(req),
-    });
+        userId: user.id,
+        action: 'document.upload',
+        entityType: 'Document',
+        entityId: created.id,
+        metadata: { patientId: patient.id, docType },
+        ip: clientIp(req),
+      });
+      return created;
+    }));
     res.status(201).json({ document });
   }),
 );
@@ -366,10 +378,6 @@ export async function sendStoredFile(
   res.setHeader('Content-Type', mimeType);
   res.setHeader('Content-Disposition', `inline; filename="${safeDownloadName(fileName)}"`);
   res.send(file);
-}
-
-export function hashFile(filePath: string) {
-  return createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 }
 
 export default router;

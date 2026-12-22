@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '@/services/api';
 import { useAuth } from '@/features/auth/auth-context';
-import { celsiusToFahrenheit, formatWhen, patientLine, todayYmd, vitalSummary, ymd } from '@/lib/format';
+import { formatWhen, patientLine, todayYmd, vitalSummary, ymd } from '@/lib/format';
 import type { ClinicalAlert, Consultation, LabOrder, Patient, Prescription, RxItem, Vital } from '@/types';
-import { Badge, Banner, Button, Card, Field, TextArea, TextInput } from '@/components/ui';
+import { Badge, Banner, Button, Card, Field, Modal, Select, TextArea, TextInput } from '@/components/ui';
+import { useCatalogue, type Catalogue } from '@/features/analytics/CatalogueEditor';
+import { PrescriptionTemplates } from './PrescriptionTemplates';
 
 type VisitPayload = {
   access: 'clinical' | 'operational' | 'laboratory';
@@ -43,11 +45,31 @@ const emptyItem = (): RxItem => ({
   quantity: '',
   formulation: '',
   instructions: '',
+  mealTiming: null,
 });
 
 export function ConsultPage() {
   const { id = '' } = useParams();
+  return <VisitConsultation key={id} id={id} />;
+}
+
+const timingLabels = { BEFORE_FOOD: 'Before food', AFTER_FOOD: 'After food', WITH_FOOD: 'With food' };
+const vitalFields = [
+  ['systolic', 'BP systolic'],
+  ['diastolic', 'BP diastolic'],
+  ['temperatureF', 'Temperature °F'],
+  ['pulse', 'Pulse'],
+  ['heightCm', 'Height cm'],
+  ['weightKg', 'Weight kg'],
+] as const;
+
+function VisitConsultation({ id }: { id: string }) {
   const { user } = useAuth();
+  const catalogue = useCatalogue(user?.role === 'DOCTOR' || user?.role === 'ADMIN');
+  const medicineInputs = useRef<Array<HTMLInputElement | null>>([]);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const addTestInput = useRef<HTMLInputElement>(null);
   const [data, setData] = useState<VisitPayload | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -56,6 +78,8 @@ export function ConsultPage() {
   const [reason, setReason] = useState('');
   const [complaint, setComplaint] = useState('');
   const [symptoms, setSymptoms] = useState('');
+  const [symptomChoice, setSymptomChoice] = useState('');
+  const [symptomDuration, setSymptomDuration] = useState('');
   const [examination, setExamination] = useState('');
   const [diagnosis, setDiagnosis] = useState('');
   const [clinicalNotes, setClinicalNotes] = useState('');
@@ -66,36 +90,26 @@ export function ConsultPage() {
   const [items, setItems] = useState<RxItem[]>([emptyItem()]);
   const [labTests, setLabTests] = useState<string[]>([]);
   const [testName, setTestName] = useState('');
+  const [reviewing, setReviewing] = useState(false);
+  const [vitalsOpen, setVitalsOpen] = useState(false);
 
   useEffect(() => {
-    let cancel = false;
+    const request = new AbortController();
     async function load() {
       try {
-        let payload = await api<VisitPayload>(`/api/visits/${id}`);
-        const queue = payload.visit.queue;
-        if (
-          user?.role === 'DOCTOR' &&
-          queue &&
-          ['WAITING', 'REGISTERED', 'CALLED'].includes(queue.status)
-        ) {
-          try {
-            await api(`/api/queue/${queue.id}/start`, { method: 'POST' });
-            payload = await api<VisitPayload>(`/api/visits/${id}`);
-          } catch (err) {
-            if (!cancel) setError(err instanceof Error ? err.message : 'Could not start the consultation');
-          }
-        }
-        if (cancel) return;
-        apply(payload);
+        const payload = await api<VisitPayload>(`/api/visits/${id}`, { signal: request.signal });
+        if (!request.signal.aborted) apply(payload);
       } catch (err) {
-        if (!cancel) setError(err instanceof Error ? err.message : 'Could not open the visit');
+        if (!request.signal.aborted) setError(err instanceof Error ? err.message : 'Could not open the visit');
       }
     }
     void load();
-    return () => {
-      cancel = true;
-    };
-  }, [id, user?.role]);
+    return () => request.abort();
+  }, [id]);
+
+  useEffect(() => {
+    if (reviewing) reviewHeading.current?.focus();
+  }, [reviewing]);
 
   function apply(payload: VisitPayload) {
     const note = payload.visit.consultation;
@@ -103,20 +117,23 @@ export function ConsultPage() {
     setData(payload);
     setComplaint(payload.visit.chiefComplaint ?? '');
     setSymptoms(note?.symptoms ?? '');
+    setSymptomDuration(note?.symptomDuration ?? '');
     setExamination(note?.examination ?? '');
     setDiagnosis(note?.diagnosis ?? '');
     setClinicalNotes(note?.clinicalNotes ?? '');
     setTreatmentPlan(note?.treatmentPlan ?? '');
-    setFollowUpDate(note?.followUpDate ? ymd(note.followUpDate) : note?.status === 'FINALIZED' ? '' : todayYmd());
+    setFollowUpDate(note?.followUpDate ? ymd(note.followUpDate) : '');
     setFollowUpInstructions(note?.followUpInstructions ?? '');
     setPrescriptionNotes(rx?.notes ?? '');
     setItems(rx?.items?.length ? rx.items : [emptyItem()]);
+    setLabTests(note?.draftLabTests ?? []);
   }
 
   function body() {
     return {
       chiefComplaint: complaint,
       symptoms,
+      symptomDuration,
       examination,
       diagnosis,
       clinicalNotes,
@@ -136,9 +153,11 @@ export function ConsultPage() {
           quantity: item.quantity || null,
           formulation: item.formulation || null,
           instructions: item.instructions || null,
+          mealTiming: item.mealTiming ?? null,
         })),
       labTests,
       reason: reason || null,
+      expectedUpdatedAt: data?.visit.consultation?.updatedAt ?? null,
     };
   }
 
@@ -154,6 +173,8 @@ export function ConsultPage() {
       const fresh = await api<VisitPayload>(`/api/visits/${id}`);
       apply(fresh);
       setCorrecting(false);
+      setReviewing(false);
+      setReason('');
       const approved = (saved.prescriptions ?? fresh.visit.prescriptions).find((item) => item.status === 'APPROVED');
       setNotice(finalize ? 'Record approved. You can print the prescription.' : 'Draft saved.');
       if (finalize && approved) setNotice(`Record approved. Prescription v${approved.version} is ready to print.`);
@@ -164,10 +185,68 @@ export function ConsultPage() {
     }
   }
 
+  async function startVisit(queueId: string) {
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/api/queue/${queueId}/start`, { method: 'POST' });
+      apply(await api<VisitPayload>(`/api/visits/${id}`));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not start the consultation');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function addMedicine() {
+    const index = items.length;
+    setItems((current) => [...current, emptyItem()]);
+    requestAnimationFrame(() => medicineInputs.current[index]?.focus());
+  }
+
+  function suggestions(kind: Catalogue['entries'][number]['kind']) {
+    return catalogue.data?.entries.filter((entry) => entry.kind === kind) ?? [];
+  }
+
+  function addTest() {
+    const name = testName.trim();
+    if (name.length < 2 || labTests.length >= 20 || labTests.some((test) => test.toLowerCase() === name.toLowerCase())) return;
+    setLabTests([...labTests, name]);
+    setTestName('');
+    addTestInput.current?.focus();
+  }
+
+  function openReview() {
+    setError('');
+    if (items.some(({ medicineName, ...item }) => !medicineName.trim() && Object.values(item).some((value) => value?.trim()))) {
+      setError('Enter a medicine name for each completed row, or remove the unfinished row.');
+      return;
+    }
+    if (testName.trim()) {
+      setError('Add the test to the list, or clear the test field before reviewing.');
+      return;
+    }
+    if (symptomChoice.trim()) {
+      setError('Add the symptom to the chart, or clear the suggestion field before reviewing.');
+      return;
+    }
+    setReviewing(true);
+  }
+
+  function closeReview() {
+    if (busy) return;
+    setReviewing(false);
+    requestAnimationFrame(() => reviewButton.current?.focus());
+  }
+
   if (!data && !error) return <p className="text-sm text-slate-500">Opening the chart…</p>;
   if (!data) return <Banner>{error}</Banner>;
 
-  const clinical = data.access === 'clinical' && user?.role === 'DOCTOR';
+  const doctorOwnsVisit = user?.role === 'DOCTOR' && data.visit.doctor?.id === user.id;
+  const clinical = doctorOwnsVisit && (data.visit.queue?.status === 'IN_CONSULTATION' || data.visit.consultation?.status === 'FINALIZED');
+  const queue = data.visit.queue;
+  const canStart = user?.role === 'DOCTOR' && (!data.visit.doctor || doctorOwnsVisit)
+    && queue && ['WAITING', 'REGISTERED', 'CALLED'].includes(queue.status);
   const locked = data.visit.consultation?.status === 'FINALIZED' && !correcting;
   const latestApproved = data.visit.prescriptions.find((item) => item.status === 'APPROVED');
   const patient = data.visit.patient;
@@ -180,7 +259,7 @@ export function ConsultPage() {
           <h2 className="font-serif text-3xl leading-tight">{patient.fullName}</h2>
           <p className="text-sm text-slate-500">{patientLine(patient)}</p>
           {patient.allergies && <p className="mt-2 text-sm text-rose-800">Allergies: {patient.allergies}</p>}
-          {patient.medicalHistory && clinical && <p className="mt-2 text-sm">{patient.medicalHistory}</p>}
+          {patient.medicalHistory && data.access === 'clinical' && <p className="mt-2 text-sm">{patient.medicalHistory}</p>}
           <Link className="mt-2 inline-block text-sm text-teal underline" to={`/patients/${patient.id}`}>Full profile</Link>
         </Card>
         <Card className="p-4">
@@ -192,7 +271,6 @@ export function ConsultPage() {
                 <div className="text-xs text-slate-500">
                   {vital.source === 'PATIENT' ? 'Patient-reported' : 'Measured by staff'}
                   {vital.bmi ? ` · BMI ${vital.bmi}` : ''}
-                  {celsiusToFahrenheit(vital.temperatureC) ? '' : ''}
                   {' · '}
                   {formatWhen(vital.recordedAt)}
                 </div>
@@ -200,6 +278,34 @@ export function ConsultPage() {
             ))}
             {data.visit.vitals.length === 0 && <li className="text-slate-500">No vitals recorded.</li>}
           </ul>
+          {doctorOwnsVisit && data.visit.queue?.status === 'IN_CONSULTATION' && (
+            <div className="mt-3 space-y-3">
+              <Button variant="secondary" onClick={() => setVitalsOpen(!vitalsOpen)}>{vitalsOpen ? 'Close vitals' : 'Record vitals'}</Button>
+              {vitalsOpen && <form className="space-y-3" onSubmit={async (event) => {
+                event.preventDefault();
+                const form = new FormData(event.currentTarget);
+                const readings = Object.fromEntries(vitalFields.map(([key]) => [key, form.get(key) === '' ? null : Number(form.get(key))]));
+                setBusy(true);
+                setError('');
+                try {
+                  await api(`/api/visits/${id}/vitals`, { method: 'POST', body: JSON.stringify(readings) });
+                  setData(await api<VisitPayload>(`/api/visits/${id}`));
+                  setVitalsOpen(false);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Could not record vitals');
+                } finally {
+                  setBusy(false);
+                }
+              }}>
+                <div className="grid grid-cols-2 gap-2">
+                  {vitalFields.map(([key, label]) => <Field key={key} label={label}>
+                    <TextInput type="number" name={key} step={['temperatureF', 'heightCm', 'weightKg'].includes(key) ? '0.1' : '1'} />
+                  </Field>)}
+                </div>
+                <Button disabled={busy}>Save readings</Button>
+              </form>}
+            </div>
+          )}
         </Card>
         {data.visit.alerts.map((alert) => (
           <Banner key={alert.id} tone={alert.severity === 'HIGH' ? 'error' : 'info'}>
@@ -232,6 +338,11 @@ export function ConsultPage() {
                     {item.medicineName} {item.strength} {item.frequency}
                   </div>
                 ))}
+                {visit.prescriptions.map((prescription) => (
+                  <a key={prescription.id} className="mr-2 inline-block text-xs text-teal underline" href={`/api/prescriptions/${prescription.id}/pdf`} target="_blank" rel="noreferrer">
+                    Print v{prescription.version}
+                  </a>
+                ))}
               </li>
             ))}
             {data.history.length === 0 && <li className="text-sm text-slate-500">No earlier visits.</li>}
@@ -261,10 +372,11 @@ export function ConsultPage() {
             </div>
             {notice && <Banner tone="info">{notice}</Banner>}
             {error && <Banner>{error}</Banner>}
+            {canStart && queue && <Button disabled={busy} onClick={() => void startVisit(queue.id)}>Start consultation</Button>}
             {locked && (
               <Banner tone="info">
                 This record is finalized. Corrections keep the original and require a reason.
-                <Button className="ml-3" variant="secondary" onClick={() => setCorrecting(true)}>Correct record</Button>
+                {clinical && <Button className="ml-3" variant="secondary" onClick={() => setCorrecting(true)}>Correct record</Button>}
               </Banner>
             )}
             <Field label="Chief complaint">
@@ -278,8 +390,28 @@ export function ConsultPage() {
                 <TextArea value={examination} disabled={locked || !clinical} onChange={(event) => setExamination(event.target.value)} />
               </Field>
             </div>
+            {clinical && !locked && (
+              <div className="flex flex-wrap items-end gap-2">
+                <Field label="Add symptom from suggestions">
+                  <TextInput list="symptom-suggestions" value={symptomChoice} onChange={(event) => setSymptomChoice(event.target.value)} onKeyDown={(event) => {
+                    if (event.key === 'Enter' && symptomChoice.trim()) {
+                      event.preventDefault();
+                      setSymptoms([symptoms.trim(), symptomChoice.trim()].filter(Boolean).join(', '));
+                      setSymptomChoice('');
+                    }
+                  }} />
+                </Field>
+                <Button variant="secondary" disabled={!symptomChoice.trim()} onClick={() => {
+                  setSymptoms([symptoms.trim(), symptomChoice.trim()].filter(Boolean).join(', '));
+                  setSymptomChoice('');
+                }}>Add symptom</Button>
+              </div>
+            )}
+            <Field label="Symptom duration">
+              <TextInput list="symptom-duration" placeholder="e.g. 3 days" value={symptomDuration} disabled={locked || !clinical} onChange={(event) => setSymptomDuration(event.target.value)} />
+            </Field>
             <Field label="Diagnosis">
-              <TextInput value={diagnosis} disabled={locked || !clinical} onChange={(event) => setDiagnosis(event.target.value)} />
+              <TextInput list="diagnosis-suggestions" value={diagnosis} disabled={locked || !clinical} onChange={(event) => setDiagnosis(event.target.value)} />
             </Field>
             <Field label="Clinical notes">
               <TextArea value={clinicalNotes} disabled={locked || !clinical} onChange={(event) => setClinicalNotes(event.target.value)} />
@@ -290,31 +422,50 @@ export function ConsultPage() {
 
             <div>
               <div className="mb-2 font-serif text-2xl">Prescription</div>
+              {clinical && !locked && (
+                <div className="mb-3">
+                  <PrescriptionTemplates items={items} onApply={(template) => {
+                    setItems(template.items);
+                    if (template.advice && !prescriptionNotes.trim()) setPrescriptionNotes(template.advice);
+                  }} />
+                </div>
+              )}
               <div className="space-y-3">
                 {items.map((item, index) => (
-                  <div key={index} className="rounded-xl border border-line bg-white p-3">
-                    <div className="grid gap-2 md:grid-cols-5">
-                      <TextInput placeholder="Medicine" value={item.medicineName} disabled={locked || !clinical} onChange={(event) => updateItem(index, 'medicineName', event.target.value)} />
-                      <TextInput placeholder="Strength" value={item.strength ?? ''} disabled={locked || !clinical} onChange={(event) => updateItem(index, 'strength', event.target.value)} />
-                      <TextInput placeholder="Dose" value={item.dosage ?? ''} disabled={locked || !clinical} onChange={(event) => updateItem(index, 'dosage', event.target.value)} />
-                      <TextInput placeholder="1-0-1" value={item.frequency ?? ''} disabled={locked || !clinical} onChange={(event) => updateItem(index, 'frequency', event.target.value)} />
-                      <TextInput placeholder="Duration" value={item.duration ?? ''} disabled={locked || !clinical} onChange={(event) => updateItem(index, 'duration', event.target.value)} />
+                  <fieldset key={index} disabled={locked || !clinical} className="rounded-xl border border-line bg-white p-3">
+                    <legend className="px-1 text-xs font-semibold text-slate-600">Medicine {index + 1}</legend>
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      <Field label="Medicine name"><TextInput ref={(input) => { medicineInputs.current[index] = input; }} list="medicine-suggestions" value={item.medicineName} onChange={(event) => updateItem(index, 'medicineName', event.target.value)} /></Field>
+                      <Field label="Formulation"><TextInput list="formulation-options" value={item.formulation ?? ''} onChange={(event) => updateItem(index, 'formulation', event.target.value)} /></Field>
+                      <Field label="Strength"><TextInput value={item.strength ?? ''} onChange={(event) => updateItem(index, 'strength', event.target.value)} /></Field>
+                      <Field label="Dose"><TextInput value={item.dosage ?? ''} onChange={(event) => updateItem(index, 'dosage', event.target.value)} /></Field>
+                      <Field label="Frequency"><TextInput list="frequency-options" value={item.frequency ?? ''} onChange={(event) => updateItem(index, 'frequency', event.target.value)} /></Field>
+                      <Field label="Meal timing"><Select value={item.mealTiming ?? ''} onChange={(event) => updateItem(index, 'mealTiming', event.target.value)}>
+                        <option value="">Not specified</option>
+                        {Object.entries(timingLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                      </Select></Field>
+                      <Field label="Duration"><TextInput list="treatment-duration" value={item.duration ?? ''} onChange={(event) => updateItem(index, 'duration', event.target.value)} /></Field>
+                      <Field label="Route"><TextInput value={item.route ?? ''} onChange={(event) => updateItem(index, 'route', event.target.value)} /></Field>
+                      <Field label="Quantity"><TextInput value={item.quantity ?? ''} onChange={(event) => updateItem(index, 'quantity', event.target.value)} /></Field>
                     </div>
-                    <div className="mt-2 grid gap-2 md:grid-cols-3">
-                      <TextInput placeholder="Route" value={item.route ?? ''} disabled={locked || !clinical} onChange={(event) => updateItem(index, 'route', event.target.value)} />
-                      <TextInput placeholder="Quantity" value={item.quantity ?? ''} disabled={locked || !clinical} onChange={(event) => updateItem(index, 'quantity', event.target.value)} />
-                      <TextInput placeholder="Instructions" value={item.instructions ?? ''} disabled={locked || !clinical} onChange={(event) => updateItem(index, 'instructions', event.target.value)} />
-                    </div>
+                    <div className="mt-2"><Field label="Medicine instructions">
+                      <TextInput value={item.instructions ?? ''} onChange={(event) => updateItem(index, 'instructions', event.target.value)} onKeyDown={(event) => {
+                        if (event.key === 'Enter' && index === items.length - 1 && item.medicineName.trim() && items.length < 30) {
+                          event.preventDefault();
+                          addMedicine();
+                        }
+                      }} />
+                    </Field></div>
                     {clinical && !locked && items.length > 1 && (
                       <button className="mt-2 text-xs text-rose-800" onClick={() => setItems(items.filter((_, itemIndex) => itemIndex !== index))}>
                         Remove medicine
                       </button>
                     )}
-                  </div>
+                  </fieldset>
                 ))}
               </div>
               {clinical && !locked && (
-                <Button className="mt-3" variant="secondary" onClick={() => setItems([...items, emptyItem()])}>
+                <Button className="mt-3" variant="secondary" disabled={items.length >= 30} onClick={addMedicine}>
                   Add medicine
                 </Button>
               )}
@@ -329,7 +480,7 @@ export function ConsultPage() {
               <div className="font-serif text-2xl">Tests and follow-up</div>
               <div className="mt-2 flex flex-wrap gap-2">
                 {labTests.map((test) => (
-                  <button key={test} className="rounded-full bg-stone-200 px-3 py-1 text-xs" onClick={() => setLabTests(labTests.filter((item) => item !== test))} disabled={locked}>
+                  <button key={test} className="rounded-full bg-stone-200 px-3 py-1 text-xs" onClick={() => setLabTests(labTests.filter((item) => item !== test))} disabled={locked || !clinical}>
                     {test} ×
                   </button>
                 ))}
@@ -339,14 +490,16 @@ export function ConsultPage() {
               </div>
               {clinical && !locked && (
                 <div className="mt-2 flex gap-2">
-                  <TextInput placeholder="Fasting blood glucose" value={testName} onChange={(event) => setTestName(event.target.value)} />
+                  <TextInput ref={addTestInput} list="test-suggestions" aria-label="Laboratory test" placeholder="Find a laboratory test" value={testName} onChange={(event) => setTestName(event.target.value)} onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      addTest();
+                    }
+                  }} />
                   <Button
                     variant="secondary"
-                    onClick={() => {
-                      if (testName.trim().length < 2) return;
-                      setLabTests([...labTests, testName.trim()]);
-                      setTestName('');
-                    }}
+                    disabled={labTests.length >= 20}
+                    onClick={addTest}
                   >
                     Add test
                   </Button>
@@ -381,24 +534,58 @@ export function ConsultPage() {
                   <Button variant="secondary" disabled={busy} onClick={() => void save(false)}>Save draft</Button>
                 )}
                 {!locked && (
-                  <Button disabled={busy || (correcting && reason.trim().length < 5)} onClick={() => void save(true)}>
-                    {data.visit.consultation?.status === 'FINALIZED' ? 'Save correction' : 'Approve and complete'}
+                  <Button ref={reviewButton} disabled={busy || (correcting && reason.trim().length < 5)} onClick={openReview}>
+                    {correcting ? 'Review correction' : 'Review prescription'}
                   </Button>
-                )}
-                {latestApproved && (
-                  <a href={`/api/prescriptions/${latestApproved.id}/pdf`} target="_blank" rel="noreferrer">
-                    <Button variant="secondary">Print prescription</Button>
-                  </a>
                 )}
               </div>
             )}
+            {latestApproved && <div className="flex flex-wrap gap-2">
+              {data.visit.prescriptions.filter((item) => item.status === 'APPROVED').map((item) => (
+                <Button key={item.id} asChild variant="secondary">
+                  <a href={`/api/prescriptions/${item.id}/pdf`} target="_blank" rel="noreferrer">Print prescription v{item.version}</a>
+                </Button>
+              ))}
+            </div>}
           </div>
         )}
       </Card>
+      <datalist id="medicine-suggestions">{suggestions('MEDICINE').map(({ label }) => <option key={label} value={label} />)}</datalist>
+      <datalist id="symptom-suggestions">{suggestions('SYMPTOM').map(({ label }) => <option key={label} value={label} />)}</datalist>
+      <datalist id="diagnosis-suggestions">{suggestions('DIAGNOSIS').map(({ label }) => <option key={label} value={label} />)}</datalist>
+      <datalist id="test-suggestions">{suggestions('LAB_TEST').map(({ label }) => <option key={label} value={label} />)}</datalist>
+      <datalist id="formulation-options">{['Tablet', 'Capsule', 'Syrup', 'Suspension', 'Drops', 'Cream', 'Injection'].map((label) => <option key={label} value={label} />)}</datalist>
+      <datalist id="frequency-options">{['Once daily', 'Twice daily', 'Three times daily', 'At bedtime', 'As needed'].map((label) => <option key={label} value={label} />)}</datalist>
+      <datalist id="symptom-duration">{['Since today', '1 day', '2 days', '3 days', '1 week', '2 weeks', '1 month'].map((label) => <option key={label} value={label} />)}</datalist>
+      <datalist id="treatment-duration">{['1 day', '3 days', '5 days', '7 days', '14 days', '30 days'].map((label) => <option key={label} value={label} />)}</datalist>
+      {reviewing && <Modal title="Review prescription" onClose={closeReview}>
+        <div className="max-h-[65vh] space-y-3 overflow-auto text-sm">
+          <h3 className="font-semibold" tabIndex={-1} ref={reviewHeading}>{patient.fullName} · {patient.patientCode}</h3>
+          {error && <Banner>{error}</Banner>}
+          {diagnosis.trim() && <p>Diagnosis: {diagnosis}</p>}
+          {items.some((item) => item.medicineName.trim()) ? <ol className="list-decimal space-y-2 pl-5">
+            {items.filter((item) => item.medicineName.trim()).map((item, index) => (
+              <li key={index}>
+                <p className="font-semibold">{[item.medicineName, item.strength, item.formulation].filter(Boolean).join(' · ')}</p>
+                <p>{[item.dosage, item.frequency, item.mealTiming && timingLabels[item.mealTiming], item.duration, item.route, item.quantity].filter(Boolean).join(' · ')}</p>
+                {item.instructions && <p>{item.instructions}</p>}
+              </li>
+            ))}
+          </ol> : <p>No medicines prescribed.</p>}
+          {prescriptionNotes && <p>Patient advice: {prescriptionNotes}</p>}
+          {(data.visit.labOrders.length > 0 || labTests.length > 0) && <p>Tests: {[...data.visit.labOrders.map((order) => order.testName), ...labTests].join(', ')}</p>}
+          <p>{followUpDate ? `Follow-up: ${followUpDate}${followUpInstructions ? ` · ${followUpInstructions}` : ''}` : 'No follow-up scheduled.'}</p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="secondary" disabled={busy} onClick={closeReview}>Back to editing</Button>
+            <Button disabled={busy} onClick={() => void save(true)}>{correcting ? 'Approve correction' : 'Approve and complete'}</Button>
+          </div>
+        </div>
+      </Modal>}
     </div>
   );
 
   function updateItem(index: number, key: keyof RxItem, value: string) {
-    setItems((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, [key]: value } : item)));
+    const fieldValue = key === 'mealTiming' && value === '' ? null : value;
+    setItems((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, [key]: fieldValue } : item)));
   }
 }

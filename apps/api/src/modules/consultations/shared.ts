@@ -8,13 +8,14 @@ const sexLabel: Record<string, string> = {
   UNDISCLOSED: 'Undisclosed',
 };
 
-export function ageSex(patient: { dateOfBirth: Date | null; ageYears: number | null; sex: string }) {
-  const age = patient.dateOfBirth ? ageFromDob(patient.dateOfBirth) : patient.ageYears;
+export function ageSex(patient: { dateOfBirth: Date | null; ageYears: number | null; sex: string }, at?: Date) {
+  const age = patient.dateOfBirth ? ageFromDob(patient.dateOfBirth, at) : patient.ageYears;
   return [age != null ? `${age} yrs` : 'Age not recorded', sexLabel[patient.sex] ?? patient.sex].join(' · ');
 }
 
 export function snapshot(consultation: {
   symptoms: string | null;
+  symptomDuration: string | null;
   examination: string | null;
   diagnosis: string | null;
   clinicalNotes: string | null;
@@ -25,6 +26,7 @@ export function snapshot(consultation: {
 }) {
   return {
     symptoms: consultation.symptoms,
+    symptomDuration: consultation.symptomDuration,
     examination: consultation.examination,
     diagnosis: consultation.diagnosis,
     clinicalNotes: consultation.clinicalNotes,
@@ -35,11 +37,12 @@ export function snapshot(consultation: {
   };
 }
 
-export async function ownVisit(clinicId: string, visitId: string) {
-  const visit = await prisma.visit.findFirst({
+export async function ownVisit(clinicId: string, visitId: string, db: Pick<typeof prisma, 'visit'> = prisma) {
+  const visit = await db.visit.findFirst({
     where: { id: visitId, clinicId },
     include: {
       patient: true,
+      clinic: true,
       doctor: { select: { id: true, name: true, specialty: true, registrationNo: true } },
       queue: true,
       consultation: true,

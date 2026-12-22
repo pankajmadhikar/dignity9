@@ -7,9 +7,15 @@ export const nullableText = (max: number) =>
     .transform((value) => (value ? value : null));
 
 export const ymdField = z
-  .union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter a valid date'), z.literal(''), z.null()])
+  .union([z.string().refine(isCalendarDate, 'Enter a valid date'), z.literal(''), z.null()])
   .optional()
   .transform((value) => (value ? value : null));
+
+export function isCalendarDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
 
 export function optionalNumber(min: number, max: number, integer = false) {
   const number = (integer ? z.number().int() : z.number()).min(min, `Enter a value from ${min} to ${max}`).max(max, `Enter a value from ${min} to ${max}`);
@@ -59,19 +65,22 @@ export const prescriptionItemBody = z.object({
   duration: nullableText(80),
   quantity: nullableText(80),
   instructions: nullableText(300),
+  mealTiming: z.enum(['BEFORE_FOOD', 'AFTER_FOOD', 'WITH_FOOD']).nullable().optional(),
 });
 
 export const consultationBody = z.object({
-  chiefComplaint: nullableText(500),
-  symptoms: nullableText(4000),
-  examination: nullableText(4000),
-  diagnosis: nullableText(1000),
-  clinicalNotes: nullableText(4000),
-  treatmentPlan: nullableText(4000),
-  followUpDate: ymdField,
-  followUpInstructions: nullableText(1000),
-  prescriptionNotes: nullableText(2000),
+  chiefComplaint: nullableText(500).optional(),
+  symptoms: nullableText(4000).optional(),
+  symptomDuration: nullableText(80).optional(),
+  examination: nullableText(4000).optional(),
+  diagnosis: nullableText(1000).optional(),
+  clinicalNotes: nullableText(4000).optional(),
+  treatmentPlan: nullableText(4000).optional(),
+  followUpDate: ymdField.optional(),
+  followUpInstructions: nullableText(1000).optional(),
+  prescriptionNotes: nullableText(2000).optional(),
   items: z.array(prescriptionItemBody).max(30).optional(),
   labTests: z.array(z.string().trim().min(2).max(160)).max(20).optional(),
   reason: nullableText(500),
+  expectedUpdatedAt: z.string().datetime().nullable().optional(),
 });

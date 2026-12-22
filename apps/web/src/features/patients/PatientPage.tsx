@@ -18,6 +18,7 @@ type Chart = {
     diagnosis: string | null;
     doctor: { name: string } | null;
     queue: { status: string; tokenNumber: number } | null;
+    prescriptions: Array<{ id: string; version: number }>;
   }>;
   documents: Array<{ id: string; fileName: string; docType: string; createdAt: string }>;
   labOrders: LabOrder[];
@@ -31,13 +32,20 @@ export function PatientPage() {
   const queryClient = useQueryClient();
   const chartQuery = useQuery({ queryKey: ['patient', id], queryFn: () => api<Chart>(`/api/patients/${id}`) });
   const [editing, setEditing] = useState(false);
-  const [link, setLink] = useState('');
+  const [link, setLink] = useState<{ id: string; url: string } | null>(null);
+  const [shareError, setShareError] = useState('');
+  const [shareBusy, setShareBusy] = useState(false);
+  const canEdit = user && user.role !== 'LAB';
+  const linksQuery = useQuery({
+    queryKey: ['share-links', id],
+    queryFn: () => api<{ links: Array<{ id: string; createdAt: string; expiresAt: string }> }>(`/api/patients/${id}/share-links`),
+    enabled: Boolean(canEdit),
+  });
   const chart = chartQuery.data;
 
   if (chartQuery.isError) return <Banner>{chartQuery.error.message}</Banner>;
   if (!chart) return <p className="text-sm text-slate-500">Loading the chart…</p>;
   const { patient } = chart;
-  const canEdit = user && user.role !== 'LAB';
 
   return (
     <div className="mx-auto grid max-w-5xl gap-5 lg:grid-cols-[320px_1fr]">
@@ -58,29 +66,64 @@ export function PatientPage() {
             </Button>
             <Button
               variant="secondary"
+              disabled={shareBusy}
               onClick={async () => {
-                const created = await api<{ url: string }>(`/api/patients/${patient.id}/share-links`, {
-                  method: 'POST',
-                  body: JSON.stringify({ days: 7 }),
-                });
-                setLink(created.url);
+                setShareBusy(true);
+                setShareError('');
+                try {
+                  const created = await api<{ id: string; url: string }>(`/api/patients/${patient.id}/share-links`, {
+                    method: 'POST',
+                    body: JSON.stringify({ days: 7 }),
+                  });
+                  setLink(created);
+                  await linksQuery.refetch();
+                } catch (err) {
+                  setShareError(err instanceof Error ? err.message : 'Could not create a patient link');
+                } finally {
+                  setShareBusy(false);
+                }
               }}
             >
-              Patient link
+              Create patient link
             </Button>
           </div>
         )}
-        {link && <p className="mt-3 break-all text-xs text-slate-600">Share this expiring link: {link}</p>}
+        {canEdit && (
+          <div className="mt-3 space-y-2 text-xs text-slate-600">
+            <p>New links include prescriptions already approved and lab reports already reviewed.</p>
+            {link && linksQuery.data?.links.some((item) => item.id === link.id) && <p className="break-all">Share this expiring link: {link.url}</p>}
+            {(shareError || linksQuery.error) && <Banner>{shareError || linksQuery.error?.message}</Banner>}
+            {linksQuery.data?.links.map((item) => (
+              <div key={item.id} className="flex flex-wrap items-center justify-between gap-2">
+                <span>{formatWhen(item.createdAt)} · expires {formatDay(item.expiresAt)}</span>
+                <Button variant="ghost" disabled={shareBusy} onClick={async () => {
+                  setShareBusy(true);
+                  setShareError('');
+                  try {
+                    await api(`/api/patients/${patient.id}/share-links/${item.id}`, { method: 'DELETE' });
+                    if (link?.id === item.id) setLink(null);
+                    await linksQuery.refetch();
+                  } catch (err) {
+                    setShareError(err instanceof Error ? err.message : 'Could not revoke the link');
+                  } finally {
+                    setShareBusy(false);
+                  }
+                }}>Revoke</Button>
+              </div>
+            ))}
+          </div>
+        )}
         {editing && (
           <div className="mt-4">
             <PatientForm
               patientId={patient.id}
+              canEditHistory={user?.role === 'DOCTOR' || user?.role === 'ADMIN'}
               initial={{
                 fullName: patient.fullName,
                 mobile: patient.mobile,
                 sex: patient.sex,
                 dateOfBirth: patient.dateOfBirth?.slice(0, 10) ?? '',
-                ageYears: patient.ageYears ? String(patient.ageYears) : '',
+                ageYears: patient.ageYears == null ? '' : String(patient.ageYears),
                 address: patient.address ?? '',
                 emergencyContactName: patient.emergencyContactName ?? '',
                 emergencyContactPhone: patient.emergencyContactPhone ?? '',
@@ -118,6 +161,11 @@ export function PatientPage() {
                     <div className="text-sm">{visit.chiefComplaint}</div>
                     {visit.diagnosis && <div className="text-sm text-slate-600">{visit.diagnosis}</div>}
                     <div className="text-xs text-slate-500">{visit.doctor?.name}</div>
+                    {visit.prescriptions.map((prescription) => (
+                      <a key={prescription.id} className="mr-2 inline-block text-xs text-teal underline" href={`/api/prescriptions/${prescription.id}/pdf`} target="_blank" rel="noreferrer">
+                        Prescription v{prescription.version}
+                      </a>
+                    ))}
                   </div>
                   <div className="flex items-center gap-2">
                     {visit.queue && <Badge value={visit.queue.status}>{statusLabel(visit.queue.status)}</Badge>}
@@ -131,6 +179,18 @@ export function PatientPage() {
             {chart.visits.length === 0 && <li className="py-3 text-sm text-slate-500">No visits yet.</li>}
           </ul>
         </Card>
+        {canEdit && <Card className="p-5">
+          <h3 className="font-serif text-2xl">Follow-up history</h3>
+          <ul className="mt-3 space-y-2 text-sm">
+            {chart.followUps.map((task) => (
+              <li key={task.id}>
+                <span>{formatDay(task.dueDate)} · {statusLabel(task.status)}</span>
+                {task.instructions && <p className="text-slate-600">{task.instructions}</p>}
+              </li>
+            ))}
+            {chart.followUps.length === 0 && <li className="text-slate-500">No follow-ups recorded.</li>}
+          </ul>
+        </Card>}
         <Card className="p-5">
           <h3 className="font-serif text-2xl">Laboratory</h3>
           <ul className="mt-3 space-y-3">

@@ -46,6 +46,8 @@ export function QueuePage() {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Patient[]>([]);
   const [searched, setSearched] = useState('');
+  const [searchError, setSearchError] = useState('');
+  const [resultIndex, setResultIndex] = useState(-1);
   const [selected, setSelected] = useState<Patient | null>(null);
   const [complaint, setComplaint] = useState('');
   const [vitals, setVitals] = useState<VitalsForm>(blankVitals);
@@ -82,6 +84,7 @@ export function QueuePage() {
   }, [queueQuery.error]);
 
   useEffect(() => {
+    const request = new AbortController();
     const handle = window.setTimeout(() => {
       if (query.trim().length < 2) {
         setResults([]);
@@ -89,24 +92,41 @@ export function QueuePage() {
         return;
       }
       const current = query.trim();
-      api<{ patients: Patient[] }>(`/api/patients?q=${encodeURIComponent(current)}`)
+      api<{ patients: Patient[] }>(`/api/patients?q=${encodeURIComponent(current)}`, { signal: request.signal })
         .then((data) => {
+          if (request.signal.aborted) return;
           setResults(data.patients);
           setSearched(current);
+          setResultIndex(-1);
         })
         .catch(() => {
+          if (request.signal.aborted) return;
           setResults([]);
           setSearched(current);
+          setSearchError('Could not look up patients. Check the connection and try searching again.');
         });
     }, 200);
-    return () => window.clearTimeout(handle);
+    return () => {
+      window.clearTimeout(handle);
+      request.abort();
+    };
   }, [query]);
 
+  function selectPatient(patient: Patient | null) {
+    setSelected(patient);
+    setComplaint('');
+    setVitals(blankVitals);
+    setEmergency(false);
+    setReason('');
+    setError('');
+  }
+
+  const canChooseResult = !selected && searched === query.trim() && results.length > 0;
   const open = entries.filter((entry) => !['COMPLETED', 'CANCELLED', 'NO_SHOW'].includes(entry.status));
   const done = entries.filter((entry) => ['COMPLETED', 'CANCELLED', 'NO_SHOW'].includes(entry.status));
 
   async function addToQueue() {
-    if (!selected) return;
+    if (!selected || busy) return;
     setBusy(true);
     setError('');
     const number = (value: string) => (value.trim() === '' ? null : Number(value));
@@ -133,11 +153,7 @@ export function QueuePage() {
           },
         }),
       });
-      setSelected(null);
-      setComplaint('');
-      setVitals(blankVitals);
-      setEmergency(false);
-      setReason('');
+      selectPatient(null);
       setQuery('');
       useToday();
       await queryClient.invalidateQueries({ queryKey: ['queue'] });
@@ -187,7 +203,10 @@ export function QueuePage() {
             <h2 className="font-serif text-2xl">Desk</h2>
             <p className="text-sm text-slate-500">{datePinned ? formatDay(visitDate) : `Today, ${formatDay(todayYmd())}`}</p>
           </div>
-          <Button variant="secondary" onClick={() => setRegistering((value) => !value)}>
+          <Button variant="secondary" disabled={busy} onClick={() => {
+            selectPatient(null);
+            setRegistering((value) => !value);
+          }}>
             {registering ? 'Find patient' : 'New patient'}
           </Button>
         </div>
@@ -202,9 +221,10 @@ export function QueuePage() {
         {registering ? (
           <div className="mt-4">
             <PatientForm
-              initial={{ fullName: query, mobile: /^\d/.test(query) ? query : '' }}
+              canEditHistory={user?.role === 'DOCTOR' || user?.role === 'ADMIN'}
+              initial={/^\+?\d/.test(query) ? { mobile: query } : { fullName: query }}
               onSaved={(patient) => {
-                setSelected(patient);
+                selectPatient(patient);
                 setRegistering(false);
                 setQuery('');
               }}
@@ -214,18 +234,50 @@ export function QueuePage() {
           <div className="mt-4 space-y-3">
             <TextInput
               autoFocus
+              disabled={busy}
+              aria-label="Find a patient"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={canChooseResult}
+              aria-controls={canChooseResult ? 'desk-patient-results' : undefined}
+              aria-activedescendant={canChooseResult && resultIndex >= 0 ? `desk-patient-${resultIndex}` : undefined}
               placeholder="Name, mobile, or patient ID"
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
-                setSelected(null);
+                setResults([]);
+                setSearched('');
+                setSearchError('');
+                setResultIndex(-1);
+                selectPatient(null);
+              }}
+              onKeyDown={(event) => {
+                if (!canChooseResult) return;
+                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                  event.preventDefault();
+                  const next = event.key === 'ArrowDown'
+                    ? Math.min(resultIndex + 1, results.length - 1)
+                    : Math.max(resultIndex - 1, 0);
+                  setResultIndex(next);
+                  document.getElementById(`desk-patient-${next}`)?.scrollIntoView({ block: 'nearest' });
+                }
+                if (event.key === 'Enter' && resultIndex >= 0) {
+                  event.preventDefault();
+                  selectPatient(results[resultIndex]);
+                }
+                if (event.key === 'Escape') {
+                  setSearched('');
+                  setResultIndex(-1);
+                }
               }}
             />
-            {!selected && results.length > 0 && (
-              <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-white">
-                {results.map((patient) => (
-                  <li key={patient.id}>
-                    <button className="block w-full px-3 py-2 text-left hover:bg-teal-soft" onClick={() => setSelected(patient)}>
+            {canChooseResult && (
+              <ul id="desk-patient-results" role="listbox" aria-label="Matching patients" className="max-h-72 divide-y divide-line overflow-y-auto rounded-xl border border-line bg-white">
+                {results.map((patient, index) => (
+                  <li key={patient.id} role="presentation">
+                    <button id={`desk-patient-${index}`} role="option" aria-selected={index === resultIndex} tabIndex={-1}
+                      className={`block w-full px-3 py-2 text-left hover:bg-teal-soft ${index === resultIndex ? 'bg-teal-soft' : ''}`}
+                      onClick={() => selectPatient(patient)}>
                       <div className="font-medium">{patient.fullName}</div>
                       <div className="text-xs text-slate-500">
                         {patient.patientCode} · {formatMobile(patient.mobile)} · {patientLine(patient)}
@@ -235,7 +287,8 @@ export function QueuePage() {
                 ))}
               </ul>
             )}
-            {!selected && searched === query.trim() && query.trim().length >= 2 && results.length === 0 && (
+            {!selected && searched === query.trim() && searchError && <Banner>{searchError}</Banner>}
+            {!selected && searched === query.trim() && query.trim().length >= 2 && results.length === 0 && !searchError && (
               <p className="text-sm text-slate-500">No matching record. Register a new patient instead of guessing.</p>
             )}
             {selected && (
@@ -301,7 +354,7 @@ export function QueuePage() {
                   <Button disabled={busy || complaint.trim().length < 3} onClick={() => void addToQueue()}>
                     {datePinned ? 'Add for this date' : 'Add for today'}
                   </Button>
-                  <Button variant="ghost" onClick={() => setSelected(null)}>
+                  <Button variant="ghost" disabled={busy} onClick={() => selectPatient(null)}>
                     Clear
                   </Button>
                 </div>
@@ -348,9 +401,12 @@ export function QueuePage() {
             }}
           />
         ))}
-        {done.length > 0 && <h3 className="pt-2 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Closed today</h3>}
+        {done.length > 0 && <h3 className="pt-2 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Closed visits</h3>}
         {done.map((entry) => (
-          <QueueRow key={entry.id} entry={entry} now={now} canManage={false} isDoctor={user?.role === 'DOCTOR'} onAction={() => undefined} />
+          <QueueRow key={entry.id} entry={entry} now={now} canManage={user?.role !== 'LAB'} isDoctor={user?.role === 'DOCTOR'} onAction={(kind) => {
+            setAction({ id: entry.id, kind });
+            setActionReason('');
+          }} />
         ))}
         {action && (
           <Card className="p-4">
@@ -444,6 +500,9 @@ function QueueRow({
             )}
             {canManage && <QueueActions entry={entry} onAction={onAction} />}
           </div>
+        )}
+        {!active && canManage && entry.status !== 'COMPLETED' && (
+          <Button variant="secondary" onClick={() => onAction('WAITING')}>Return to waiting</Button>
         )}
       </div>
     </Card>

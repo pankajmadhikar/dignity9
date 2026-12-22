@@ -1,13 +1,13 @@
-import type { InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
+import type { ComponentPropsWithRef, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
 import { cn } from '@/lib/utils';
 
 const control = 'w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none ring-teal/30 placeholder:text-slate-400 focus:ring-2';
 
-export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
+export function Input({ className, ...props }: ComponentPropsWithRef<'input'>) {
   return <input className={cn(control, className)} {...props} />;
 }
 
-export function TextInput(props: InputHTMLAttributes<HTMLInputElement>) {
+export function TextInput(props: ComponentPropsWithRef<'input'>) {
   return <Input {...props} />;
 }
 

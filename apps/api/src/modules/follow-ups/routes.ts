@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { dateFromYmd } from '../../utils/domain';
 import { audit, clientIp, HttpError, prisma } from '../../lib';
 import { authed, canViewClinical, parse, requireAuth, requireRole, wrap } from '../../middleware/auth';
+import { scheduleFollowUpReminder } from '../../jobs/reminders';
+import { isCalendarDate } from '../../utils/schemas';
 
 const router = Router();
 router.use(requireAuth);
@@ -41,7 +43,7 @@ router.patch(
     const body = parse(
       z.object({
         status: z.enum(['COMPLETED', 'RESCHEDULED', 'DECLINED', 'UNREACHABLE']),
-        followUpDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        followUpDate: z.string().refine(isCalendarDate, 'Choose a valid follow-up date').optional(),
         reason: z.string().trim().max(500).optional(),
       }),
       req.body,
@@ -49,24 +51,31 @@ router.patch(
     const task = await prisma.followUpTask.findFirst({ where: { id: req.params.id, clinicId: user.clinicId } });
     if (!task) throw new HttpError(404, 'Follow-up not found');
     if (body.status === 'RESCHEDULED' && !body.followUpDate) throw new HttpError(400, 'Choose the new follow-up date');
-    const updated = await prisma.followUpTask.update({
-      where: { id: task.id },
-      data: {
-        status: body.status,
-        dueDate: body.followUpDate ? dateFromYmd(body.followUpDate) : undefined,
-        resolvedAt: body.status === 'RESCHEDULED' ? null : new Date(),
-        resolvedById: user.id,
-      },
+    const date = body.status === 'RESCHEDULED' && body.followUpDate ? dateFromYmd(body.followUpDate) : undefined;
+    const schedule = date && (date.getTime() !== task.dueDate.getTime() || !['PENDING', 'RESCHEDULED'].includes(task.status));
+    const updated = await prisma.$transaction(async (tx) => {
+      const row = await tx.followUpTask.update({
+        where: { id: task.id, updatedAt: task.updatedAt },
+        data: {
+          status: body.status,
+          dueDate: date,
+          reminderVersion: schedule ? { increment: 1 } : undefined,
+          resolvedAt: body.status === 'RESCHEDULED' ? null : new Date(),
+          resolvedById: body.status === 'RESCHEDULED' ? null : user.id,
+        },
+      });
+      await audit(tx, {
+        clinicId: user.clinicId,
+        userId: user.id,
+        action: 'task.update',
+        entityType: 'FollowUpTask',
+        entityId: task.id,
+        metadata: { status: body.status, reason: body.reason ?? null },
+        ip: clientIp(req),
+      });
+      return row;
     });
-    await audit(prisma, {
-      clinicId: user.clinicId,
-      userId: user.id,
-      action: 'task.update',
-      entityType: 'FollowUpTask',
-      entityId: task.id,
-      metadata: { status: body.status, reason: body.reason ?? null },
-      ip: clientIp(req),
-    });
+    if (schedule) await scheduleFollowUpReminder(updated.id);
     res.json({ task: updated });
   }),
 );

@@ -8,6 +8,7 @@
     "start": "node dist/server.js",
     "start:worker": "node dist/jobs/worker.js",
     "db:push": "prisma db push",
+    "db:migrate": "prisma migrate deploy",
     "db:seed": "tsx src/seed.ts",
     "test": "sh scripts/test.sh"
   },

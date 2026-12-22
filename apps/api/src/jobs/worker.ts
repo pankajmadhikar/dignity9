@@ -9,7 +9,9 @@ const worker = new Worker(
   'reminders',
   async (job) => {
     if (job.name === 'follow-up' && typeof job.data?.taskId === 'string') {
-      await processFollowUpReminder(job.data.taskId);
+      const expectedDate = typeof job.data.dueDate === 'string' ? job.data.dueDate : job.id?.slice(-10);
+      const occurrence = typeof job.data.occurrence === 'number' ? job.data.occurrence : 0;
+      if (expectedDate) await processFollowUpReminder(job.data.taskId, expectedDate, occurrence);
     }
   },
   { connection: new IORedis(env.REDIS_URL, { maxRetriesPerRequest: null }) },

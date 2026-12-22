@@ -35,6 +35,7 @@ async function sendWhatsApp(to: string, body: string): Promise<Delivery> {
     : { type: 'text', text: { preview_url: false, body } };
   const response = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_ID}/messages`, {
     method: 'POST',
+    signal: AbortSignal.timeout(10000),
     headers: {
       Authorization: `Bearer ${env.WHATSAPP_TOKEN}`,
       'Content-Type': 'application/json',
@@ -58,6 +59,7 @@ async function sendSms(to: string, body: string): Promise<Delivery> {
   }
   const response = await fetch(env.SMS_API_URL, {
     method: 'POST',
+    signal: AbortSignal.timeout(10000),
     headers: {
       Authorization: `Bearer ${env.SMS_API_KEY}`,
       'Content-Type': 'application/json',

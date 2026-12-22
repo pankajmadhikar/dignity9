@@ -2,12 +2,14 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '@/services/api';
+import { useAuth } from '@/features/auth/auth-context';
 import { formatMobile, patientLine } from '@/lib/format';
 import type { Patient } from '@/types';
 import { PatientForm } from '@/components/forms/PatientForm';
 import { Card, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TextInput } from '@/components/ui';
 
 export function PatientsPage({ creating = false }: { creating?: boolean }) {
+  const { user } = useAuth();
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -29,7 +31,7 @@ export function PatientsPage({ creating = false }: { creating?: boolean }) {
       <Card className="mx-auto max-w-3xl p-5">
         <h2 className="font-serif text-3xl">Register a patient</h2>
         <p className="mb-4 mt-1 text-sm text-slate-500">Search from the queue first. Create a record only when no match exists.</p>
-        <PatientForm onSaved={(patient) => navigate(`/patients/${patient.id}`)} />
+        <PatientForm canEditHistory={user?.role === 'DOCTOR' || user?.role === 'ADMIN'} onSaved={(patient) => navigate(`/patients/${patient.id}`)} />
       </Card>
     );
   }
@@ -38,12 +40,14 @@ export function PatientsPage({ creating = false }: { creating?: boolean }) {
     <div className="mx-auto max-w-3xl">
       <div className="mb-4 flex items-center justify-between gap-3">
         <TextInput placeholder="Search name, mobile, or ID" value={query} onChange={(event) => setQuery(event.target.value)} />
-        <Link className="shrink-0 rounded-lg bg-teal px-3 py-2 text-sm font-medium text-white" to="/patients/new">
+        {user?.role !== 'LAB' && <Link className="shrink-0 rounded-lg bg-teal px-3 py-2 text-sm font-medium text-white" to="/patients/new">
           New patient
-        </Link>
+        </Link>}
       </div>
       <Card>
-        {patients.length === 0 && <p className="p-5 text-sm text-slate-500">No patients to show.</p>}
+        {directory.isPending && <p className="p-5 text-sm text-slate-500">Looking up patients…</p>}
+        {directory.isError && <p className="p-5 text-sm text-rose-800" role="alert">{directory.error.message}</p>}
+        {directory.isSuccess && patients.length === 0 && <p className="p-5 text-sm text-slate-500">No patients to show.</p>}
         {patients.length > 0 && (
           <Table>
             <TableHeader>

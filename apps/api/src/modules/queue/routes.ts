@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import type { Prisma, Priority, QueueStatus, RecordSource, VisitType } from '@prisma/client';
+import type { Prisma, Priority, RecordSource, VisitType } from '@prisma/client';
 import {
   bmi,
   clinicToday,
@@ -13,6 +13,7 @@ import {
 import { audit, clientIp, emitQueue, HttpError, persistVitalAlerts, prisma } from '../../lib';
 import { authed, parse, requireAuth, requireRole, wrap } from '../../middleware/auth';
 import { vitalBody } from '../vitals/schema';
+import { isCalendarDate } from '../../utils/schemas';
 
 const router = Router();
 router.use(requireAuth);
@@ -66,9 +67,11 @@ export async function loadQueue(clinicId: string, ymd?: string) {
 
 router.get(
   '/',
+  requireRole('DOCTOR', 'RECEPTIONIST', 'ADMIN'),
   wrap(async (req, res) => {
     const user = authed(req);
     const date = typeof req.query.date === 'string' ? req.query.date : undefined;
+    if (date !== undefined && !isCalendarDate(date)) throw new HttpError(400, 'Choose a valid queue date');
     res.json(await loadQueue(user.clinicId, date));
   }),
 );
@@ -87,7 +90,7 @@ router.post(
         doctorId: z.string().optional().nullable(),
         priority: z.enum(['NORMAL', 'EMERGENCY']).optional(),
         priorityReason: z.string().trim().max(300).optional().nullable(),
-        visitDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        visitDate: z.string().refine(isCalendarDate, 'Choose a valid queue date').optional(),
         vitals: vitalBody.optional(),
       }),
       req.body,
@@ -113,18 +116,17 @@ router.post(
       doctorId = doctor.id;
     }
 
-    const open = await prisma.queueEntry.findFirst({
-      where: {
-        clinicId: user.clinicId,
-        status: { in: ['REGISTERED', 'WAITING', 'CALLED', 'IN_CONSULTATION'] },
-        visit: { patientId: patient.id },
-      },
-    });
-    if (open) throw new HttpError(409, 'This patient is already in an open queue');
-
     const day = await clinicDay(user.clinicId);
     const tokenDate = body.visitDate ? dateFromYmd(body.visitDate) : day.tokenDate;
     const created = await prisma.$transaction(async (tx) => {
+      const open = await tx.queueEntry.findFirst({
+        where: {
+          clinicId: user.clinicId,
+          status: { in: ['REGISTERED', 'WAITING', 'CALLED', 'IN_CONSULTATION'] },
+          visit: { patientId: patient.id },
+        },
+      });
+      if (open) throw new HttpError(409, 'This patient is already in an open queue');
       const last = await tx.queueEntry.aggregate({
         where: { clinicId: user.clinicId, tokenDate },
         _max: { tokenNumber: true, position: true },
@@ -199,7 +201,7 @@ router.post(
         ip: clientIp(req),
       });
       return entry;
-    });
+    }, { isolationLevel: 'Serializable' });
 
     emitQueue(req.app, user.clinicId);
     res.status(201).json({ entry: created });
@@ -221,42 +223,53 @@ router.patch(
       }),
       req.body,
     );
-    const entry = await prisma.queueEntry.findFirst({
-      where: { id: req.params.id, clinicId: user.clinicId },
-      include: { visit: true },
-    });
-    if (!entry) throw new HttpError(404, 'Queue entry not found');
-    if (body.priority === 'EMERGENCY' && !body.priorityReason && !entry.priorityReason) {
-      throw new HttpError(400, 'Record why this visit is an emergency');
-    }
-    if (body.status === 'WAITING' && !['NO_SHOW', 'CANCELLED', 'CALLED', 'IN_CONSULTATION'].includes(entry.status)) {
-      throw new HttpError(400, 'This visit cannot be returned to the waiting list');
-    }
-    if (body.status && entry.status === 'COMPLETED') {
-      throw new HttpError(400, 'This visit is already complete');
-    }
-
-    const updated = await prisma.queueEntry.update({
-      where: { id: entry.id },
-      data: {
-        status: (body.status as QueueStatus | undefined) ?? undefined,
-        priority: (body.priority as Priority | undefined) ?? undefined,
-        priorityReason: body.priorityReason === undefined ? undefined : body.priorityReason,
-        statusNote: body.statusNote === undefined ? undefined : body.statusNote,
-        calledAt: body.status === 'WAITING' ? null : undefined,
-        startedAt: body.status === 'WAITING' ? null : undefined,
-      },
-      include: queueInclude,
-    });
-    await audit(prisma, {
-      clinicId: user.clinicId,
-      userId: user.id,
-      action: 'queue.update',
-      entityType: 'QueueEntry',
-      entityId: entry.id,
-      metadata: { reason: body.reason, from: entry.status, to: updated.status, priority: updated.priority },
-      ip: clientIp(req),
-    });
+    const updated = await prisma.$transaction(async (tx) => {
+      const entry = await tx.queueEntry.findFirst({
+        where: { id: req.params.id, clinicId: user.clinicId },
+        include: { visit: true },
+      });
+      if (!entry) throw new HttpError(404, 'Queue entry not found');
+      if (entry.status === 'COMPLETED') throw new HttpError(400, 'This visit is already complete');
+      const priority = body.priority ?? entry.priority;
+      const priorityReason = body.priorityReason === undefined ? entry.priorityReason : body.priorityReason;
+      if (priority === 'EMERGENCY' && !priorityReason) throw new HttpError(400, 'Record why this visit is an emergency');
+      if (body.status === 'WAITING') {
+        if (!['NO_SHOW', 'CANCELLED', 'CALLED', 'IN_CONSULTATION'].includes(entry.status)) {
+          throw new HttpError(400, 'This visit cannot be returned to the waiting list');
+        }
+        const open = await tx.queueEntry.findFirst({
+          where: {
+            clinicId: user.clinicId,
+            id: { not: entry.id },
+            status: { in: ['REGISTERED', 'WAITING', 'CALLED', 'IN_CONSULTATION'] },
+            visit: { patientId: entry.visit.patientId },
+          },
+        });
+        if (open) throw new HttpError(409, 'This patient already has another open queue entry');
+      }
+      const changed = await tx.queueEntry.update({
+        where: { id: entry.id },
+        data: {
+          status: body.status,
+          priority,
+          priorityReason: priority === 'EMERGENCY' ? priorityReason : null,
+          statusNote: body.statusNote,
+          calledAt: body.status === 'WAITING' ? null : undefined,
+          startedAt: body.status === 'WAITING' ? null : undefined,
+        },
+        include: queueInclude,
+      });
+      await audit(tx, {
+        clinicId: user.clinicId,
+        userId: user.id,
+        action: 'queue.update',
+        entityType: 'QueueEntry',
+        entityId: entry.id,
+        metadata: { reason: body.reason, from: entry.status, to: changed.status, priority: changed.priority },
+        ip: clientIp(req),
+      });
+      return changed;
+    }, { isolationLevel: 'Serializable' });
     emitQueue(req.app, user.clinicId);
     res.json({ entry: updated });
   }),
@@ -274,38 +287,37 @@ router.post(
       }),
       req.body,
     );
-    const day = await clinicDay(user.clinicId);
-    const entries = presentQueue(
-      await prisma.queueEntry.findMany({
+    const tokenDate = await prisma.$transaction(async (tx) => {
+      const entry = await tx.queueEntry.findFirst({
+        where: { id: req.params.id, clinicId: user.clinicId, status: { in: ['REGISTERED', 'WAITING', 'CALLED'] } },
+      });
+      if (!entry) throw new HttpError(404, 'Only a waiting patient can be reordered');
+      const entries = presentQueue(await tx.queueEntry.findMany({
         where: {
           clinicId: user.clinicId,
-          tokenDate: day.tokenDate,
+          tokenDate: entry.tokenDate,
+          priority: entry.priority,
           status: { in: ['REGISTERED', 'WAITING', 'CALLED'] },
         },
-      }),
-    );
-    const index = entries.findIndex((entry) => entry.id === req.params.id);
-    if (index < 0) throw new HttpError(404, 'Only a waiting patient can be reordered');
-    const swapWith = body.direction === 'up' ? index - 1 : index + 1;
-    const neighbor = entries[swapWith];
-    if (!neighbor || neighbor.priority !== entries[index].priority) {
-      throw new HttpError(400, 'There is no neighbouring patient in the same priority group');
-    }
-    await prisma.$transaction([
-      prisma.queueEntry.update({ where: { id: entries[index].id }, data: { position: neighbor.position } }),
-      prisma.queueEntry.update({ where: { id: neighbor.id }, data: { position: entries[index].position } }),
-    ]);
-    await audit(prisma, {
-      clinicId: user.clinicId,
-      userId: user.id,
-      action: 'queue.reorder',
-      entityType: 'QueueEntry',
-      entityId: entries[index].id,
-      metadata: { reason: body.reason, direction: body.direction, swappedWith: neighbor.id },
-      ip: clientIp(req),
-    });
+      }));
+      const index = entries.findIndex((item) => item.id === entry.id);
+      const neighbor = entries[index + (body.direction === 'up' ? -1 : 1)];
+      if (!neighbor) throw new HttpError(400, 'There is no neighbouring patient in the same priority group');
+      await tx.queueEntry.update({ where: { id: entry.id }, data: { position: neighbor.position } });
+      await tx.queueEntry.update({ where: { id: neighbor.id }, data: { position: entry.position } });
+      await audit(tx, {
+        clinicId: user.clinicId,
+        userId: user.id,
+        action: 'queue.reorder',
+        entityType: 'QueueEntry',
+        entityId: entry.id,
+        metadata: { reason: body.reason, direction: body.direction, swappedWith: neighbor.id },
+        ip: clientIp(req),
+      });
+      return entry.tokenDate.toISOString().slice(0, 10);
+    }, { isolationLevel: 'Serializable' });
     emitQueue(req.app, user.clinicId);
-    res.json(await loadQueue(user.clinicId));
+    res.json(await loadQueue(user.clinicId, tokenDate));
   }),
 );
 
@@ -315,46 +327,49 @@ router.post(
   wrap(async (req, res) => {
     const user = authed(req);
     const day = await clinicDay(user.clinicId);
-    const busy = await prisma.queueEntry.findFirst({
-      where: {
-        clinicId: user.clinicId,
-        status: { in: ['CALLED', 'IN_CONSULTATION'] },
-        visit: { doctorId: user.id },
-      },
-    });
-    if (busy) throw new HttpError(409, 'Finish or return the current patient before calling the next one');
-
-    const waiting = presentQueue(
-      await prisma.queueEntry.findMany({
+    const entry = await prisma.$transaction(async (tx) => {
+      const busy = await tx.queueEntry.findFirst({
         where: {
           clinicId: user.clinicId,
-          tokenDate: day.tokenDate,
-          status: { in: ['WAITING', 'REGISTERED'] },
-          OR: [{ visit: { doctorId: null } }, { visit: { doctorId: user.id } }],
+          status: { in: ['CALLED', 'IN_CONSULTATION'] },
+          visit: { doctorId: user.id },
+        },
+      });
+      if (busy) throw new HttpError(409, 'Finish or return the current patient before calling the next one');
+
+      const waiting = presentQueue(
+        await tx.queueEntry.findMany({
+          where: {
+            clinicId: user.clinicId,
+            tokenDate: day.tokenDate,
+            status: { in: ['WAITING', 'REGISTERED'] },
+            OR: [{ visit: { doctorId: null } }, { visit: { doctorId: user.id } }],
+          },
+          include: queueInclude,
+        }),
+      );
+      const next = waiting[0];
+      if (!next) throw new HttpError(404, 'No patients are waiting');
+
+      const updated = await tx.queueEntry.update({
+        where: { id: next.id },
+        data: {
+          status: 'CALLED',
+          calledAt: new Date(),
+          visit: { update: { doctorId: user.id } },
         },
         include: queueInclude,
-      }),
-    );
-    const next = waiting[0];
-    if (!next) throw new HttpError(404, 'No patients are waiting');
-
-    const entry = await prisma.queueEntry.update({
-      where: { id: next.id },
-      data: {
-        status: 'CALLED',
-        calledAt: new Date(),
-        visit: { update: { doctorId: user.id } },
-      },
-      include: queueInclude,
-    });
-    await audit(prisma, {
-      clinicId: user.clinicId,
-      userId: user.id,
-      action: 'queue.call',
-      entityType: 'QueueEntry',
-      entityId: entry.id,
-      ip: clientIp(req),
-    });
+      });
+      await audit(tx, {
+        clinicId: user.clinicId,
+        userId: user.id,
+        action: 'queue.call',
+        entityType: 'QueueEntry',
+        entityId: updated.id,
+        ip: clientIp(req),
+      });
+      return updated;
+    }, { isolationLevel: 'Serializable' });
     emitQueue(req.app, user.clinicId);
     res.json({ entry });
   }),
@@ -365,45 +380,48 @@ router.post(
   requireRole('DOCTOR'),
   wrap(async (req, res) => {
     const user = authed(req);
-    const entry = await prisma.queueEntry.findFirst({
-      where: { id: req.params.id, clinicId: user.clinicId },
-      include: { visit: true },
-    });
-    if (!entry) throw new HttpError(404, 'Queue entry not found');
-    if (entry.visit.doctorId && entry.visit.doctorId !== user.id) {
-      throw new HttpError(403, 'Another doctor is assigned to this patient');
-    }
-    if (!['WAITING', 'REGISTERED', 'CALLED', 'IN_CONSULTATION'].includes(entry.status)) {
-      throw new HttpError(400, 'This visit is not open for consultation');
-    }
-    const other = await prisma.queueEntry.findFirst({
-      where: {
-        clinicId: user.clinicId,
-        id: { not: entry.id },
-        status: 'IN_CONSULTATION',
-        visit: { doctorId: user.id },
-      },
-    });
-    if (other) throw new HttpError(409, 'Finish the current consultation before starting another');
+    const updated = await prisma.$transaction(async (tx) => {
+      const entry = await tx.queueEntry.findFirst({
+        where: { id: req.params.id, clinicId: user.clinicId },
+        include: { visit: true },
+      });
+      if (!entry) throw new HttpError(404, 'Queue entry not found');
+      if (entry.visit.doctorId && entry.visit.doctorId !== user.id) {
+        throw new HttpError(403, 'Another doctor is assigned to this patient');
+      }
+      if (!['WAITING', 'REGISTERED', 'CALLED', 'IN_CONSULTATION'].includes(entry.status)) {
+        throw new HttpError(400, 'This visit is not open for consultation');
+      }
+      const other = await tx.queueEntry.findFirst({
+        where: {
+          clinicId: user.clinicId,
+          id: { not: entry.id },
+          status: { in: ['CALLED', 'IN_CONSULTATION'] },
+          visit: { doctorId: user.id },
+        },
+      });
+      if (other) throw new HttpError(409, 'Finish the current consultation before starting another');
 
-    const updated = await prisma.queueEntry.update({
-      where: { id: entry.id },
-      data: {
-        status: 'IN_CONSULTATION',
-        calledAt: entry.calledAt ?? new Date(),
-        startedAt: entry.startedAt ?? new Date(),
-        visit: { update: { doctorId: user.id } },
-      },
-      include: queueInclude,
-    });
-    await audit(prisma, {
-      clinicId: user.clinicId,
-      userId: user.id,
-      action: 'queue.start',
-      entityType: 'QueueEntry',
-      entityId: entry.id,
-      ip: clientIp(req),
-    });
+      const current = await tx.queueEntry.update({
+        where: { id: entry.id },
+        data: {
+          status: 'IN_CONSULTATION',
+          calledAt: entry.calledAt ?? new Date(),
+          startedAt: entry.startedAt ?? new Date(),
+          visit: { update: { doctorId: user.id } },
+        },
+        include: queueInclude,
+      });
+      await audit(tx, {
+        clinicId: user.clinicId,
+        userId: user.id,
+        action: 'queue.start',
+        entityType: 'QueueEntry',
+        entityId: entry.id,
+        ip: clientIp(req),
+      });
+      return current;
+    }, { isolationLevel: 'Serializable' });
     emitQueue(req.app, user.clinicId);
     res.json({ entry: updated });
   }),

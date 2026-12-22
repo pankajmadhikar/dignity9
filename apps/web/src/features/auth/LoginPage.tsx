@@ -26,7 +26,7 @@ export function LoginPage() {
   const [error, setError] = useState('');
   const form = useForm<LoginValues>({
     resolver: zodResolver(schema),
-    defaultValues: { email: 'reception@dignity.test', password: 'Clinic#2026' },
+    defaultValues: import.meta.env.DEV ? { email: 'reception@dignity.test', password: 'Clinic#2026' } : { email: '', password: '' },
   });
 
   if (ready && user) return <Navigate to="/" replace />;
@@ -73,7 +73,7 @@ export function LoginPage() {
               {form.formState.isSubmitting ? 'Signing in…' : 'Enter clinic'}
             </Button>
           </div>
-          <div className="mt-8 rounded-2xl border border-line bg-card p-4 text-sm">
+          {import.meta.env.DEV && <div className="mt-8 rounded-2xl border border-line bg-card p-4 text-sm">
             <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Pilot accounts</div>
             <p className="mt-1 text-slate-500">Password for each: Clinic#2026</p>
             <ul className="mt-3 space-y-1">
@@ -86,7 +86,7 @@ export function LoginPage() {
                 </li>
               ))}
             </ul>
-          </div>
+          </div>}
         </form>
       </section>
     </div>

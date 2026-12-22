@@ -87,6 +87,7 @@ export type RxItem = {
   duration?: string | null;
   quantity?: string | null;
   instructions?: string | null;
+  mealTiming?: 'BEFORE_FOOD' | 'AFTER_FOOD' | 'WITH_FOOD' | null;
 };
 
 export type Prescription = {
@@ -103,6 +104,9 @@ export type Prescription = {
 export type Consultation = {
   id: string;
   symptoms: string | null;
+  symptomDuration: string | null;
+  draftLabTests: string[];
+  updatedAt: string;
   examination: string | null;
   diagnosis: string | null;
   clinicalNotes: string | null;

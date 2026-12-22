@@ -72,6 +72,7 @@ enum FollowUpStatus {
   RESCHEDULED
   DECLINED
   UNREACHABLE
+  CANCELLED
 }
 
 enum AlertSeverity {
@@ -111,6 +112,38 @@ model Clinic {
   auditLogs     AuditLog[]
   notifications Notification[]
   shareLinks    ShareLink[]
+  catalogue     CatalogueEntry[]
+  prescriptionTemplates PrescriptionTemplate[]
+}
+
+enum CatalogueKind {
+  SYMPTOM
+  DIAGNOSIS
+  MEDICINE
+  LAB_TEST
+}
+
+model CatalogueEntry {
+  id       String        @id @default(cuid())
+  clinicId String
+  kind     CatalogueKind
+  label    String
+
+  clinic Clinic @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+
+  @@unique([clinicId, kind, label])
+}
+
+model PrescriptionTemplate {
+  id        String @id @default(cuid())
+  clinicId  String
+  name      String
+  items     Json
+  advice    String?
+
+  clinic Clinic @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+
+  @@unique([clinicId, name])
 }
 
 model User {
@@ -269,6 +302,8 @@ model Consultation {
   visitId              String             @unique
   doctorId             String
   symptoms             String?
+  symptomDuration      String?
+  draftLabTests        String[]           @default([])
   examination          String?
   diagnosis            String?
   clinicalNotes        String?
@@ -293,6 +328,8 @@ model Prescription {
   diagnosis    String?
   notes        String?
   followUpDate DateTime?          @db.Date
+  followUpInstructions String?
+  printSnapshot Json?
   version      Int                @default(1)
   approvedAt   DateTime?
   createdAt    DateTime           @default(now())
@@ -317,6 +354,7 @@ model PrescriptionItem {
   duration       String?
   quantity       String?
   instructions   String?
+  mealTiming     String?
   sortOrder      Int     @default(0)
 
   prescription Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
@@ -404,6 +442,7 @@ model FollowUpTask {
   status       FollowUpStatus @default(PENDING)
   resolvedAt   DateTime?
   resolvedById String?
+  reminderVersion Int         @default(0)
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
 
@@ -438,6 +477,7 @@ model Notification {
   recipient      String
   status         NotificationStatus
   providerRef    String?
+  occurrenceKey  String?              @unique
   error          String?
   createdAt      DateTime             @default(now())
   updatedAt      DateTime             @updatedAt

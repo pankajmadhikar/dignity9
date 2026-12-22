@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { api } from '@/services/api';
+import { Link, useBlocker, useParams } from 'react-router-dom';
+import { api, ApiError } from '@/services/api';
 import { useAuth } from '@/features/auth/auth-context';
 import { formatWhen, patientLine, todayYmd, vitalSummary, ymd } from '@/lib/format';
 import type { ClinicalAlert, Consultation, LabOrder, Patient, Prescription, RxItem, Vital } from '@/types';
@@ -19,6 +19,7 @@ type VisitPayload = {
     vitals: Vital[];
     queue: { id: string; status: string; tokenNumber: number } | null;
     consultation: Consultation | null;
+    followUp: { dueDate: string | null; instructions: string | null; revision: string | null } | null;
     prescriptions: Prescription[];
     labOrders: LabOrder[];
     alerts: ClinicalAlert[];
@@ -33,6 +34,10 @@ type VisitPayload = {
     vitals: Vital | null;
     prescriptions: Prescription[];
   }>;
+};
+
+type SavedVisit = Pick<VisitPayload['visit'], 'chiefComplaint' | 'consultation' | 'followUp' | 'prescriptions' | 'labOrders' | 'queue'> & {
+  approval?: { id: string; version: number; replayed: boolean } | null;
 };
 
 const emptyItem = (): RxItem => ({
@@ -64,12 +69,14 @@ const vitalFields = [
 ] as const;
 
 function VisitConsultation({ id }: { id: string }) {
-  const { user } = useAuth();
+  const { user, refresh } = useAuth();
   const catalogue = useCatalogue(user?.role === 'DOCTOR' || user?.role === 'ADMIN');
   const medicineInputs = useRef<Array<HTMLInputElement | null>>([]);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
   const addTestInput = useRef<HTMLInputElement>(null);
+  const lastEditorInput = useRef<HTMLElement | null>(null);
+  const approvalAttempt = useRef<{ payload: string; key: string } | null>(null);
   const [data, setData] = useState<VisitPayload | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -92,6 +99,22 @@ function VisitConsultation({ id }: { id: string }) {
   const [testName, setTestName] = useState('');
   const [reviewing, setReviewing] = useState(false);
   const [vitalsOpen, setVitalsOpen] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [signInRequired, setSignInRequired] = useState(false);
+  const [signInError, setSignInError] = useState('');
+  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
+    (dirty || busy) && currentLocation.pathname !== nextLocation.pathname,
+  );
+
+  useEffect(() => {
+    if (!dirty && !busy) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty, busy]);
 
   useEffect(() => {
     const request = new AbortController();
@@ -122,14 +145,18 @@ function VisitConsultation({ id }: { id: string }) {
     setDiagnosis(note?.diagnosis ?? '');
     setClinicalNotes(note?.clinicalNotes ?? '');
     setTreatmentPlan(note?.treatmentPlan ?? '');
-    setFollowUpDate(note?.followUpDate ? ymd(note.followUpDate) : '');
-    setFollowUpInstructions(note?.followUpInstructions ?? '');
+    setFollowUpDate(payload.visit.followUp?.dueDate ? ymd(payload.visit.followUp.dueDate) : '');
+    setFollowUpInstructions(payload.visit.followUp?.instructions ?? '');
     setPrescriptionNotes(rx?.notes ?? '');
     setItems(rx?.items?.length ? rx.items : [emptyItem()]);
     setLabTests(note?.draftLabTests ?? []);
+    setDirty(false);
   }
 
   function body() {
+    const savedFollowUp = data?.visit.followUp;
+    const unchangedDate = followUpDate === ymd(savedFollowUp?.dueDate);
+    const unchangedInstructions = followUpInstructions === (savedFollowUp?.instructions ?? '');
     return {
       chiefComplaint: complaint,
       symptoms,
@@ -138,8 +165,8 @@ function VisitConsultation({ id }: { id: string }) {
       diagnosis,
       clinicalNotes,
       treatmentPlan,
-      followUpDate: followUpDate || null,
-      followUpInstructions,
+      followUpDate: unchangedDate ? undefined : followUpDate || null,
+      followUpInstructions: unchangedInstructions ? undefined : followUpInstructions,
       prescriptionNotes,
       items: items
         .filter((item) => item.medicineName.trim())
@@ -158,28 +185,42 @@ function VisitConsultation({ id }: { id: string }) {
       labTests,
       reason: reason || null,
       expectedUpdatedAt: data?.visit.consultation?.updatedAt ?? null,
+      expectedFollowUpRevision: savedFollowUp?.revision ?? null,
     };
   }
 
   async function save(finalize: boolean) {
+    if (!data || busy) return;
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      const saved = await api<{ prescriptions: Prescription[] }>(
+      const payload = JSON.stringify(body());
+      if (finalize && approvalAttempt.current?.payload !== payload) {
+        approvalAttempt.current = { payload, key: crypto.randomUUID() };
+      }
+      const key = finalize ? approvalAttempt.current?.key : undefined;
+      const saved = await api<SavedVisit>(
         `/api/visits/${id}/${finalize ? 'finalize' : 'consultation'}`,
-        { method: finalize ? 'POST' : 'PUT', body: JSON.stringify(body()) },
+        { method: finalize ? 'POST' : 'PUT', body: payload, headers: key ? { 'Idempotency-Key': key } : undefined },
       );
-      const fresh = await api<VisitPayload>(`/api/visits/${id}`);
-      apply(fresh);
+      approvalAttempt.current = null;
+      const { approval, ...savedVisit } = saved;
+      apply({ ...data, visit: { ...data.visit, ...savedVisit } });
       setCorrecting(false);
       setReviewing(false);
       setReason('');
-      const approved = (saved.prescriptions ?? fresh.visit.prescriptions).find((item) => item.status === 'APPROVED');
       setNotice(finalize ? 'Record approved. You can print the prescription.' : 'Draft saved.');
-      if (finalize && approved) setNotice(`Record approved. Prescription v${approved.version} is ready to print.`);
+      if (finalize && approval) setNotice(`Record approved. Prescription v${approval.version} is ready to print.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save');
+      if (err instanceof ApiError && err.status === 401) {
+        setReviewing(false);
+        setSignInRequired(true);
+        setSignInError('');
+      }
+      const message = err instanceof Error ? err.message : 'Could not save';
+      const outcomeUnknown = finalize && (!(err instanceof ApiError) || err.status >= 500);
+      setError(outcomeUnknown ? 'Approval was not confirmed. Retry this same review to check the result without issuing a duplicate.' : message);
     } finally {
       setBusy(false);
     }
@@ -212,6 +253,7 @@ function VisitConsultation({ id }: { id: string }) {
     const name = testName.trim();
     if (name.length < 2 || labTests.length >= 20 || labTests.some((test) => test.toLowerCase() === name.toLowerCase())) return;
     setLabTests([...labTests, name]);
+    setDirty(true);
     setTestName('');
     addTestInput.current?.focus();
   }
@@ -350,7 +392,10 @@ function VisitConsultation({ id }: { id: string }) {
         </Card>
       </div>
 
-      <Card className="p-5">
+      <Card className="p-5" onChangeCapture={(event) => {
+        if (event.target instanceof HTMLElement) lastEditorInput.current = event.target;
+        setDirty(true);
+      }}>
         {data.access !== 'clinical' ? (
           <div className="space-y-3 text-sm">
             <p>This visit is open for queue and vitals. Diagnosis, notes, and medicine details stay with the treating doctor.</p>
@@ -362,7 +407,7 @@ function VisitConsultation({ id }: { id: string }) {
             )}
           </div>
         ) : (
-          <div className="space-y-4">
+          <fieldset disabled={busy} className="min-w-0 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="font-serif text-3xl">Consultation</h2>
@@ -372,6 +417,7 @@ function VisitConsultation({ id }: { id: string }) {
             </div>
             {notice && <Banner tone="info">{notice}</Banner>}
             {error && <Banner>{error}</Banner>}
+            {dirty && <p role="status" className="text-sm text-slate-600">{busy ? 'Saving changes…' : 'Unsaved changes in this tab'}</p>}
             {canStart && queue && <Button disabled={busy} onClick={() => void startVisit(queue.id)}>Start consultation</Button>}
             {locked && (
               <Banner tone="info">
@@ -397,12 +443,14 @@ function VisitConsultation({ id }: { id: string }) {
                     if (event.key === 'Enter' && symptomChoice.trim()) {
                       event.preventDefault();
                       setSymptoms([symptoms.trim(), symptomChoice.trim()].filter(Boolean).join(', '));
+                      setDirty(true);
                       setSymptomChoice('');
                     }
                   }} />
                 </Field>
                 <Button variant="secondary" disabled={!symptomChoice.trim()} onClick={() => {
                   setSymptoms([symptoms.trim(), symptomChoice.trim()].filter(Boolean).join(', '));
+                  setDirty(true);
                   setSymptomChoice('');
                 }}>Add symptom</Button>
               </div>
@@ -426,6 +474,7 @@ function VisitConsultation({ id }: { id: string }) {
                 <div className="mb-3">
                   <PrescriptionTemplates items={items} onApply={(template) => {
                     setItems(template.items);
+                    setDirty(true);
                     if (template.advice && !prescriptionNotes.trim()) setPrescriptionNotes(template.advice);
                   }} />
                 </div>
@@ -457,7 +506,10 @@ function VisitConsultation({ id }: { id: string }) {
                       }} />
                     </Field></div>
                     {clinical && !locked && items.length > 1 && (
-                      <button className="mt-2 text-xs text-rose-800" onClick={() => setItems(items.filter((_, itemIndex) => itemIndex !== index))}>
+                      <button className="mt-2 text-xs text-rose-800" onClick={() => {
+                        setItems(items.filter((_, itemIndex) => itemIndex !== index));
+                        setDirty(true);
+                      }}>
                         Remove medicine
                       </button>
                     )}
@@ -480,7 +532,10 @@ function VisitConsultation({ id }: { id: string }) {
               <div className="font-serif text-2xl">Tests and follow-up</div>
               <div className="mt-2 flex flex-wrap gap-2">
                 {labTests.map((test) => (
-                  <button key={test} className="rounded-full bg-stone-200 px-3 py-1 text-xs" onClick={() => setLabTests(labTests.filter((item) => item !== test))} disabled={locked || !clinical}>
+                  <button key={test} className="rounded-full bg-stone-200 px-3 py-1 text-xs" onClick={() => {
+                    setLabTests(labTests.filter((item) => item !== test));
+                    setDirty(true);
+                  }} disabled={locked || !clinical}>
                     {test} ×
                   </button>
                 ))}
@@ -510,7 +565,7 @@ function VisitConsultation({ id }: { id: string }) {
                   <div className="flex gap-2">
                     <TextInput type="date" value={followUpDate} disabled={locked || !clinical} onChange={(event) => setFollowUpDate(event.target.value)} />
                     {clinical && !locked && (
-                      <Button type="button" variant="secondary" onClick={() => setFollowUpDate(todayYmd())}>
+                      <Button type="button" variant="secondary" onClick={() => { setFollowUpDate(todayYmd()); setDirty(true); }}>
                         Today
                       </Button>
                     )}
@@ -547,7 +602,7 @@ function VisitConsultation({ id }: { id: string }) {
                 </Button>
               ))}
             </div>}
-          </div>
+          </fieldset>
         )}
       </Card>
       <datalist id="medicine-suggestions">{suggestions('MEDICINE').map(({ label }) => <option key={label} value={label} />)}</datalist>
@@ -579,6 +634,42 @@ function VisitConsultation({ id }: { id: string }) {
             <Button variant="secondary" disabled={busy} onClick={closeReview}>Back to editing</Button>
             <Button disabled={busy} onClick={() => void save(true)}>{correcting ? 'Approve correction' : 'Approve and complete'}</Button>
           </div>
+        </div>
+      </Modal>}
+      {signInRequired && user && <Modal title="Sign in to continue" onClose={() => { if (!busy) setSignInRequired(false); }}>
+        <form className="space-y-3" onSubmit={async (event) => {
+          event.preventDefault();
+          const password = new FormData(event.currentTarget).get('password');
+          setBusy(true);
+          setSignInError('');
+          try {
+            await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email: user.email, password }) });
+            await refresh();
+            setSignInRequired(false);
+            setError('');
+            setNotice('Signed in again. Review and save your changes when ready.');
+          } catch (err) {
+            setSignInError(err instanceof Error ? err.message : 'Could not sign in');
+          } finally {
+            setBusy(false);
+          }
+        }}>
+          <p className="text-sm">Your edits are still in this tab. Sign back in as {user.email} to finish.</p>
+          <Field label="Password"><TextInput name="password" type="password" autoComplete="current-password" required /></Field>
+          {signInError && <Banner>{signInError}</Banner>}
+          <Button disabled={busy}>Sign in</Button>
+        </form>
+      </Modal>}
+      {blocker.state === 'blocked' && <Modal title="Leave consultation?" onClose={() => blocker.reset()} onCloseAutoFocus={(event) => {
+        if (lastEditorInput.current?.isConnected) {
+          event.preventDefault();
+          lastEditorInput.current.focus();
+        }
+      }}>
+        <p className="text-sm">{busy ? 'A save is in progress. Wait for the result before leaving.' : 'Changes not saved to the record will be lost.'}</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button onClick={() => blocker.reset()}>Keep editing</Button>
+          <Button variant="danger" disabled={busy} onClick={() => blocker.proceed()}>Leave without saving</Button>
         </div>
       </Modal>}
     </div>

@@ -83,4 +83,5 @@ export const consultationBody = z.object({
   labTests: z.array(z.string().trim().min(2).max(160)).max(20).optional(),
   reason: nullableText(500),
   expectedUpdatedAt: z.string().datetime().nullable().optional(),
+  expectedFollowUpRevision: z.string().max(120).nullable().optional(),
 });

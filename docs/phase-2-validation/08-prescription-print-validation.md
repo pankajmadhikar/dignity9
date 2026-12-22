@@ -1,0 +1,12 @@
+# 08 — Prescription print validation
+
+Downloaded actual approved staff PDF from Chrome workflow and inspected with macOS PDFKit (text extraction, media boxes and rasterized representative pages). A separate fictional long visit used 30 medication items, 20 test names, long instructions/diagnosis and an end-of-advice marker. A patient portal request for the approved short PDF also returned `200`; staff and portal use the same renderer. Physical printer, custom stationery, handset print dialog and legal signature acceptance were **not verified**.
+
+| Check | Result |
+|---|---|
+| Short prescription | One A4 page (595.28×841.89 pt). Visible clinic name/address/contact, doctor name/specialty/registration, patient identity, visit time/version, diagnosis, medicine and dose, meal timing, medicine instructions, advice, test and follow-up date/instructions. Signature line and approval footer visible. |
+| Vitals and complaints | The visit had a typed complaint/symptom and repeat pulse 73, height 171, weight 65. Exact markers were absent in extracted text and visual review. [Print DTO and template](../../apps/api/src/modules/prescriptions/pdf.ts) do not contain this data, even for newly frozen print snapshots. |
+| Long prescription | Four A4 pages; repeated patient/version context on pages 2–4. Item 30, test 20 and split `FINAL-` / `ADVICE-MARKER` were present. End page visual showed no clipping of this fixture, and included signature/footer. This does not prove unrestricted names, glyphs, specialty/header lengths or all page-boundary combinations. |
+| Reprints and version | v1 link remained after v2 correction; v2 was absent from a patient link issued before v2 approval. New versions use a snapshot; [legacy fallback](../../apps/api/src/modules/prescriptions/routes.ts#L43) uses current related values when no snapshot exists. Byte-for-byte PDF equality was not required, and a legacy-version fidelity comparison was not performed. |
+
+**[PDF-01](09-issues-and-priorities.md#pdf-01--p1-complaint-and-vitals-are-missing-from-the-issued-pdf):** The requested print checklist includes complaints and vitals. Agree what belongs on the patient-facing prescription and what is required on a separate clinic document. If required, add approved snapshot fields and preview/output parity; retain existing version integrity. Verify short, maximum-content, and multilingual or unusual-name samples against actual printer stock before accepting output. No clinical content or existing prescription snapshot was changed during validation.

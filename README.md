@@ -40,7 +40,7 @@ Each lab report is reviewed individually. A patient link only includes prescript
 
 On a fresh database use `npm run db:migrate`. For a database previously created with `db:push`, first back it up and verify it matches the `20261222000000_outpatient_baseline` migration. On a verified matching database, mark that baseline as applied with `npx prisma migrate resolve --schema apps/api/prisma/schema.prisma --applied 20261222000000_outpatient_baseline`, then run `npm run db:migrate`. Rehearse this on a restored copy before updating any clinic database. Never seed a database with real records.
 
-Run the API and reminder worker as separate processes. Configure the web origin, public app URL, private file storage and provider credentials for the deployment. Follow-up reminders target 09:00 on the due date in the pilot's Asia/Kolkata timezone and respect the patient's channel consent.
+Run the API and reminder worker as separate processes. Configure the web origin, public app URL, private file storage and provider credentials for the deployment. Approval commits the follow-up and dispatch record in PostgreSQL; the worker dispatches it to Redis at 09:00 on the due date in the pilot's Asia/Kolkata timezone and retries enqueueing after an outage. Delivery respects the patient's channel consent. The migration backfills upcoming open follow-ups; review overdue legacy reminders separately. `/api/health` checks process liveness; `/api/ready` checks DB readiness.
 
 ## Tests
 

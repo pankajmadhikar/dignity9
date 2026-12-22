@@ -20,6 +20,7 @@ export function wrap(fn: (req: Request, res: Response, next: NextFunction) => Pr
 }
 
 export async function requireAuth(req: Request, _res: Response, next: NextFunction) {
+  if ((req as Partial<AuthedRequest>).user) return next();
   try {
     const token = readCookie(req.headers.cookie, SESSION_COOKIE);
     const user = await userFromToken(token);

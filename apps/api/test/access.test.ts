@@ -1,9 +1,10 @@
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
-import { DEFAULT_ALERT_RULES } from '../src/utils/domain';
+import { addDays, clinicToday, DEFAULT_ALERT_RULES } from '../src/utils/domain';
 import { hashPassword, prisma } from '../src/lib';
 import { processFollowUpReminder } from '../src/jobs/reminders';
+import { dispatchDueReminders } from '../src/jobs/reminder-dispatch';
 
 const app = createApp();
 const password = 'Clinic#2026';
@@ -106,7 +107,7 @@ describe('clinic access boundaries', () => {
       diagnosis: 'Hypertensive urgency — clinical review',
       symptoms: 'Giddiness',
       items: [{ medicineName: 'Amlodipine', strength: '5 mg', dosage: '1 tablet', frequency: '1-0-0', duration: '7 days' }],
-      followUpDate: '2026-10-27',
+      followUpDate: addDays(clinicToday(), 2),
     });
     expect(finalized.status).toBe(200);
     const prescription = finalized.body.prescriptions.find((item: { status: string }) => item.status === 'APPROVED');
@@ -242,6 +243,8 @@ describe('clinic access boundaries', () => {
   });
 
   it('ignores stale reminders after a follow-up moves and records the current occurrence once', async () => {
+    const originalDate = addDays(clinicToday(), 2);
+    const rescheduledDate = addDays(clinicToday(), 4);
     const desk = await login('reception@test.clinic');
     const doctor = await login('doctor@test.clinic');
     const created = await desk.post('/api/patients').send({
@@ -250,15 +253,109 @@ describe('clinic access boundaries', () => {
     const queued = await desk.post('/api/queue').send({ patientId: created.body.patient.id, chiefComplaint: 'Fictional follow-up intake' });
     const visitId = queued.body.entry.visit.id;
     await doctor.post(`/api/queue/${queued.body.entry.id}/start`).expect(200);
-    await doctor.post(`/api/visits/${visitId}/finalize`).send({ followUpDate: '2026-12-30' }).expect(200);
+    await doctor.post(`/api/visits/${visitId}/finalize`).send({ followUpDate: originalDate }).expect(200);
     const task = await prisma.followUpTask.findFirstOrThrow({ where: { visitId } });
-    await desk.patch(`/api/tasks/${task.id}`).send({ status: 'RESCHEDULED', followUpDate: '2027-01-05' }).expect(200);
-    await processFollowUpReminder(task.id, '2026-12-30', 0);
+    await desk.patch(`/api/tasks/${task.id}`).send({ status: 'RESCHEDULED', followUpDate: rescheduledDate }).expect(200);
+    await processFollowUpReminder(task.id, originalDate, 0);
     expect(await prisma.notification.count({ where: { followUpTaskId: task.id } })).toBe(0);
-    await processFollowUpReminder(task.id, '2027-01-05', 1);
-    await processFollowUpReminder(task.id, '2027-01-05', 1);
+    await processFollowUpReminder(task.id, rescheduledDate, 1);
+    await processFollowUpReminder(task.id, rescheduledDate, 1);
     const notifications = await prisma.notification.findMany({ where: { followUpTaskId: task.id } });
     expect(notifications).toHaveLength(1);
     expect(notifications[0].status).toBe('SKIPPED');
+  });
+
+  it('commits an approval and its reminder once, and can retry Redis dispatch independently', async () => {
+    const doctor = await login('doctor@test.clinic');
+    const patient = await doctor.post('/api/patients').send({
+      fullName: 'Fictional Dispatch Patient', sex: 'UNDISCLOSED', mobile: '9234567014', ageYears: 30,
+    });
+    const queued = await doctor.post('/api/queue').send({
+      patientId: patient.body.patient.id, chiefComplaint: 'Fictional dispatch intake',
+    });
+    const entry = queued.body.entry;
+    await doctor.post(`/api/queue/${entry.id}/start`).expect(200);
+    const dueDate = addDays(clinicToday(), 2);
+    const approvalKey = 'ea1c1b30-9aaf-4a71-ad66-c4c73ba1df68';
+    const finalize = (diagnosis: string) => doctor.post(`/api/visits/${entry.visit.id}/finalize`)
+      .set('Idempotency-Key', approvalKey)
+      .send({ expectedUpdatedAt: null, followUpDate: dueDate, diagnosis });
+    const issued = await finalize('Fictional finding').expect(200);
+    const replayed = await finalize('Fictional finding').expect(200);
+    expect(replayed.body.approval).toEqual({ ...issued.body.approval, replayed: true });
+    await finalize('Different finding').expect(409);
+    expect(await prisma.prescription.count({ where: { visitId: entry.visit.id } })).toBe(1);
+    const task = await prisma.followUpTask.findFirstOrThrow({ where: { visitId: entry.visit.id } });
+    const key = { taskId_version: { taskId: task.id, version: 0 } };
+    const stored = await prisma.reminderDispatch.findUniqueOrThrow({ where: key });
+    expect(stored.nextAttemptAt.toISOString()).toBe(`${dueDate}T03:30:00.000Z`);
+
+    await dispatchDueReminders(async () => { throw new Error('Redis unavailable in test'); }, stored.nextAttemptAt);
+    const waiting = await prisma.reminderDispatch.findUniqueOrThrow({ where: key });
+    expect(waiting.queuedAt).toBeNull();
+    expect(waiting.attempts).toBe(1);
+    const enqueued: unknown[][] = [];
+    await dispatchDueReminders(async (...job) => enqueued.push(job), waiting.nextAttemptAt);
+    expect(enqueued).toEqual([[task.id, dueDate, 0]]);
+    expect((await prisma.reminderDispatch.findUniqueOrThrow({ where: key })).queuedAt).not.toBeNull();
+  });
+
+  it('cancels a follow-up without editing the issued prescription and does not re-open it on correction', async () => {
+    const desk = await login('reception@test.clinic');
+    const doctor = await login('doctor@test.clinic');
+    const patient = await desk.post('/api/patients').send({
+      fullName: 'Fictional Cancellation Patient', sex: 'UNDISCLOSED', mobile: '9234567015', ageYears: 30,
+    });
+    const queued = await desk.post('/api/queue').send({
+      patientId: patient.body.patient.id, chiefComplaint: 'Fictional cancellation intake',
+    });
+    const entry = queued.body.entry;
+    const dueDate = addDays(clinicToday(), 2);
+    const movedDate = addDays(clinicToday(), 4);
+    await doctor.post(`/api/queue/${entry.id}/start`).expect(200);
+    const issued = await doctor.post(`/api/visits/${entry.visit.id}/finalize`).send({ followUpDate: dueDate }).expect(200);
+    const task = await prisma.followUpTask.findFirstOrThrow({ where: { visitId: entry.visit.id } });
+    await desk.patch(`/api/tasks/${task.id}`).send({ status: 'RESCHEDULED', followUpDate: movedDate }).expect(200);
+    await doctor.post(`/api/visits/${entry.visit.id}/finalize`).send({
+      reason: 'Fictional stale correction', expectedFollowUpRevision: issued.body.followUp.revision, followUpDate: dueDate,
+    }).expect(409);
+    await desk.patch(`/api/tasks/${task.id}`).send({ status: 'CANCELLED', reason: 'Fictional cancellation' }).expect(200);
+    await desk.patch(`/api/tasks/${task.id}`).send({ status: 'RESCHEDULED', followUpDate: movedDate }).expect(409);
+    const chart = await doctor.get(`/api/visits/${entry.visit.id}`).expect(200);
+    expect(chart.body.visit.followUp.dueDate).toBeNull();
+    expect(chart.body.visit.prescriptions[0].followUpDate.slice(0, 10)).toBe(dueDate);
+    await doctor.post(`/api/visits/${entry.visit.id}/finalize`).send({
+      reason: 'Fictional later correction', expectedFollowUpRevision: chart.body.visit.followUp.revision,
+    }).expect(200);
+    expect((await prisma.followUpTask.findMany({ where: { visitId: entry.visit.id } })).map((row) => row.status)).toEqual(['CANCELLED']);
+  });
+
+  it('paginates the two task lists independently and returns only review summaries', async () => {
+    const desk = await login('reception@test.clinic');
+    const uploader = await prisma.user.findUniqueOrThrow({ where: { email: 'lab@test.clinic' } });
+    const patient = await desk.post('/api/patients').send({
+      fullName: 'Fictional Task Page Patient', sex: 'UNDISCLOSED', mobile: '9234567016', ageYears: 30,
+    });
+    const records = Array.from({ length: 26 }, (_, index) => String(index).padStart(2, '0'));
+    const common = { clinicId: uploader.clinicId, patientId: patient.body.patient.id };
+    await prisma.followUpTask.createMany({ data: records.map((index) => ({
+      ...common, id: `task-page-${index}`, dueDate: new Date('2027-01-01'),
+    })) });
+    await prisma.labReport.createMany({ data: records.map((index) => ({
+      ...common, id: `report-page-${index}`, fileName: `${index}.pdf`, mimeType: 'application/pdf',
+      storageKey: `${index}.pdf`, uploadedById: uploader.id, reportedAt: new Date('2027-01-01'), notes: 'Not a worklist field',
+    })) });
+    const first = (await desk.get('/api/tasks').expect(200)).body;
+    expect(first.followUps).toHaveLength(25);
+    expect(first.reportReviews).toHaveLength(25);
+    expect(first.reportReviews[0]).not.toHaveProperty('storageKey');
+    expect(first.reportReviews[0]).not.toHaveProperty('notes');
+    const next = (await desk.get('/api/tasks').query({ followUpAfter: first.nextFollowUpAfter }).expect(200)).body;
+    expect(next.followUps.map((row: { id: string }) => row.id)).toEqual(['task-page-25']);
+    expect(next.reportReviews).toEqual(first.reportReviews);
+    expect(next.nextFollowUpAfter).toBeNull();
+    const reportNext = (await desk.get('/api/tasks').query({ reportAfter: first.nextReportAfter }).expect(200)).body;
+    expect(reportNext.reportReviews.map((row: { id: string }) => row.id)).toEqual(['report-page-00']);
+    expect(reportNext.followUps).toEqual(first.followUps);
   });
 });

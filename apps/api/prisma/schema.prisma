@@ -330,6 +330,8 @@ model Prescription {
   followUpDate DateTime?          @db.Date
   followUpInstructions String?
   printSnapshot Json?
+  approvalKey   String?
+  approvalDigest String?
   version      Int                @default(1)
   approvedAt   DateTime?
   createdAt    DateTime           @default(now())
@@ -340,6 +342,7 @@ model Prescription {
   items  PrescriptionItem[]
 
   @@index([visitId, version])
+  @@unique([visitId, approvalKey])
 }
 
 model PrescriptionItem {
@@ -358,6 +361,8 @@ model PrescriptionItem {
   sortOrder      Int     @default(0)
 
   prescription Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+
+  @@index([prescriptionId, sortOrder])
 }
 
 model LabOrder {
@@ -409,6 +414,7 @@ model LabReport {
 
   @@index([clinicId, patientId])
   @@index([contentHash])
+  @@index([labOrderId, reportedAt])
 }
 
 model Document {
@@ -451,8 +457,23 @@ model FollowUpTask {
   visit   Visit?  @relation(fields: [visitId], references: [id])
   doctor        User?          @relation("FollowUpDoctor", fields: [doctorId], references: [id])
   notifications Notification[]
+  dispatches    ReminderDispatch[]
 
   @@index([clinicId, status, dueDate])
+}
+
+model ReminderDispatch {
+  taskId        String
+  version       Int
+  dueDate       DateTime @db.Date
+  nextAttemptAt DateTime
+  queuedAt      DateTime?
+  attempts      Int      @default(0)
+
+  task FollowUpTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, version])
+  @@index([queuedAt, nextAttemptAt])
 }
 
 enum NotificationChannel {

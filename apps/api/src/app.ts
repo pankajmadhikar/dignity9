@@ -5,7 +5,7 @@ import { Prisma } from '@prisma/client';
 import multer from 'multer';
 import * as Sentry from '@sentry/node';
 import { env } from './config/env';
-import { HttpError } from './lib';
+import { HttpError, prisma } from './lib';
 import { logger } from './utils/logger';
 import authRoutes from './modules/auth/routes';
 import patientRoutes from './modules/patients/routes';
@@ -42,6 +42,14 @@ export function createApp() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
+  });
+  app.get('/api/ready', async (_req, res) => {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      res.json({ ok: true, database: 'ready' });
+    } catch {
+      res.status(503).json({ ok: false, database: 'unavailable' });
+    }
   });
   app.use('/api', docsRoutes);
   app.use('/api/auth', authRoutes);

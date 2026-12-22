@@ -48,8 +48,8 @@ export function PatientPage() {
   const { patient } = chart;
 
   return (
-    <div className="mx-auto grid max-w-5xl gap-5 lg:grid-cols-[320px_1fr]">
-      <Card className="p-5">
+    <div className="mx-auto grid max-w-5xl grid-cols-1 gap-5 lg:grid-cols-[320px_minmax(0,1fr)]">
+      <Card className="min-w-0 break-words p-5">
         <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{patient.patientCode}</div>
         <h2 className="font-serif text-3xl leading-tight">{patient.fullName}</h2>
         <p className="text-sm text-slate-500">{patientLine(patient)} · {formatMobile(patient.mobile)}</p>
@@ -140,7 +140,7 @@ export function PatientPage() {
           </div>
         )}
       </Card>
-      <div className="space-y-4">
+      <div className="min-w-0 space-y-4 break-words">
         {chart.alerts.length > 0 && (
           <div className="space-y-2">
             {chart.alerts.map((alert) => (
@@ -228,7 +228,7 @@ export function PatientPage() {
                 <option value="REFERRAL">Referral</option>
                 <option value="OTHER">Other</option>
               </select>
-              <input name="file" type="file" accept="application/pdf,image/png,image/jpeg,image/webp" required className="text-sm" />
+              <input name="file" type="file" accept="application/pdf,image/png,image/jpeg,image/webp" required className="max-w-full text-sm" />
               <Button>Upload</Button>
             </form>
           )}

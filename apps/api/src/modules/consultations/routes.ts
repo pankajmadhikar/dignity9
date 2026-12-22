@@ -1,12 +1,13 @@
 import { Router } from 'express';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { bmi, clinicToday, dateFromYmd, fahrenheitToCelsius, vitalError } from '../../utils/domain';
 import { audit, clientIp, emitQueue, HttpError, persistVitalAlerts, prisma } from '../../lib';
-import { scheduleFollowUpReminder } from '../../jobs/reminders';
+import { recordReminderDispatch } from '../../jobs/reminder-dispatch';
 import { authed, canViewClinical, parse, requireAuth, requireRole, wrap } from '../../middleware/auth';
 import { consultationBody } from '../../utils/schemas';
-import { snapshot, ownVisit, assertDoctorOwns } from './shared';
+import { snapshot, ownVisit, assertDoctorOwns, visitFollowUp } from './shared';
 import { prescriptionPrintData } from '../prescriptions/pdf';
 import { vitalBody } from '../vitals/schema';
 
@@ -104,6 +105,7 @@ router.get(
         prescriptions: {
           where: { status: 'APPROVED' },
           orderBy: { version: 'desc' },
+          omit: { approvalKey: true, approvalDigest: true },
           include: { items: { orderBy: { sortOrder: 'asc' } } },
         },
       },
@@ -131,6 +133,7 @@ router.get(
           medicalHistory: clinical ? visit.patient.medicalHistory : null,
         },
         consultation: hideClinical ? null : visit.consultation,
+        followUp: clinical ? visitFollowUp(visit) : null,
         prescriptions: hideClinical
           ? visit.prescriptions.map((prescription) => ({
               id: prescription.id,
@@ -220,9 +223,10 @@ router.post(
   wrap(async (req, res) => {
     const user = authed(req);
     const body = parse(consultationBody, req.body);
-    await saveConsultation(user, req.params.id, body, true, clientIp(req));
-    emitQueue(req.app, user.clinicId);
-    res.json(await presentSaved(user.clinicId, req.params.id));
+    const approvalKey = parse(z.string().uuid().optional(), req.get('Idempotency-Key'));
+    const approval = await saveConsultation(user, req.params.id, body, true, clientIp(req), approvalKey);
+    if (!approval?.replayed) emitQueue(req.app, user.clinicId);
+    res.json({ ...await presentSaved(user.clinicId, req.params.id), approval });
   }),
 );
 
@@ -230,10 +234,12 @@ async function presentSaved(clinicId: string, visitId: string) {
   const visit = await ownVisit(clinicId, visitId);
   return {
     visitId: visit.id,
+    chiefComplaint: visit.chiefComplaint,
     consultation: visit.consultation,
     prescriptions: visit.prescriptions,
     labOrders: visit.labOrders,
     queue: visit.queue,
+    followUp: visitFollowUp(visit),
   };
 }
 
@@ -244,12 +250,26 @@ async function saveConsultation(
   body: ConsultInput,
   finalize: boolean,
   ip: string | null,
+  approvalKey?: string,
 ) {
   const followUpDate = body.followUpDate ? dateFromYmd(body.followUpDate) : body.followUpDate === null ? null : undefined;
-  const taskId = await prisma.$transaction(async (tx) => {
+  const approvalDigest = approvalKey ? createHash('sha256').update(JSON.stringify(body)).digest('hex') : undefined;
+  return prisma.$transaction(async (tx) => {
     const visit = await ownVisit(user.clinicId, visitId, tx);
     const previous = visit.consultation;
     assertDoctorOwns(user.id, visit.doctorId);
+    if (approvalKey) {
+      const issued = await tx.prescription.findUnique({
+        where: { visitId_approvalKey: { visitId, approvalKey } },
+        select: { id: true, version: true, doctorId: true, approvalDigest: true },
+      });
+      if (issued) {
+        if (issued.doctorId !== user.id || issued.approvalDigest !== approvalDigest) {
+          throw new HttpError(409, 'The approval reference has already been used for a different request');
+        }
+        return { id: issued.id, version: issued.version, replayed: true };
+      }
+    }
     if (body.expectedUpdatedAt !== undefined && body.expectedUpdatedAt !== (previous?.updatedAt.toISOString() ?? null)) {
       throw new HttpError(409, 'This consultation changed since it was opened. Reload it before saving.');
     }
@@ -268,6 +288,15 @@ async function saveConsultation(
       await tx.visit.update({ where: { id: visit.id }, data: { doctorId: user.id } });
     }
 
+    const activeFollowUp = visitFollowUp(visit);
+    if (finalize && body.expectedFollowUpRevision !== undefined && body.expectedFollowUpRevision !== activeFollowUp.revision) {
+      throw new HttpError(409, 'The follow-up changed since this consultation was opened. Check the latest schedule before approving.');
+    }
+    const scheduleChanged = followUpDate?.getTime() !== activeFollowUp.dueDate?.getTime();
+    if (followUpDate && scheduleChanged
+      && followUpDate.toISOString().slice(0, 10) < clinicToday(visit.clinic.timezone)) {
+      throw new HttpError(400, 'Choose a follow-up date that is today or later');
+    }
     const labTests = body.labTests ?? previous?.draftLabTests ?? [];
     const data = {
       doctorId: user.id,
@@ -279,8 +308,8 @@ async function saveConsultation(
       clinicalNotes: body.clinicalNotes === undefined ? previous?.clinicalNotes ?? null : body.clinicalNotes,
       treatmentPlan: body.treatmentPlan === undefined ? previous?.treatmentPlan ?? null : body.treatmentPlan,
       followUpInstructions:
-        body.followUpInstructions === undefined ? previous?.followUpInstructions ?? null : body.followUpInstructions,
-      followUpDate: followUpDate === undefined ? previous?.followUpDate ?? null : followUpDate,
+        body.followUpInstructions === undefined ? activeFollowUp.instructions : body.followUpInstructions,
+      followUpDate: followUpDate === undefined ? activeFollowUp.dueDate : followUpDate,
       status: finalize ? 'FINALIZED' as const : 'DRAFT' as const,
       finalizedAt: finalize ? previous?.finalizedAt ?? new Date() : null,
       originalSnapshot:
@@ -321,6 +350,7 @@ async function saveConsultation(
       });
     }
 
+    let approved: { id: string; version: number; replayed: false } | null = null;
     if (body.items || body.prescriptionNotes !== undefined || finalize) {
       const latest = visit.prescriptions[0];
       const items = (body.items ?? latest?.items ?? []).map((item, index) => ({
@@ -348,6 +378,8 @@ async function saveConsultation(
       const shared = {
         doctorId: user.id,
         ...prescriptionFields,
+        approvalKey,
+        approvalDigest,
         printSnapshot: finalize ? prescriptionPrintData(
           { ...prescriptionFields, version },
           { ...visit, labOrders: [...tests.values()].map((testName) => ({ testName })) },
@@ -356,31 +388,21 @@ async function saveConsultation(
         ) as Prisma.InputJsonValue : undefined,
       };
       const shouldWrite = finalize || items.length > 0 || Boolean(shared.notes) || latest;
-      if (shouldWrite && !latest) {
-        await tx.prescription.create({
+      if (shouldWrite && (!latest || (latest.status === 'APPROVED' && finalize))) {
+        const row = await tx.prescription.create({
           data: {
             visitId: visit.id,
             ...shared,
             status: finalize ? 'APPROVED' : 'DRAFT',
-            version: 1,
+            version,
             approvedAt: finalize ? new Date() : null,
             items: { create: items },
           },
         });
-      } else if (shouldWrite && latest?.status === 'APPROVED' && finalize) {
-        await tx.prescription.create({
-          data: {
-            visitId: visit.id,
-            ...shared,
-            status: 'APPROVED',
-            version: latest.version + 1,
-            approvedAt: new Date(),
-            items: { create: items },
-          },
-        });
+        if (finalize) approved = { id: row.id, version: row.version, replayed: false };
       } else if (shouldWrite && latest && latest.status === 'DRAFT') {
         await tx.prescriptionItem.deleteMany({ where: { prescriptionId: latest.id } });
-        await tx.prescription.update({
+        const row = await tx.prescription.update({
           where: { id: latest.id },
           data: {
             ...shared,
@@ -389,6 +411,7 @@ async function saveConsultation(
             items: { create: items },
           },
         });
+        if (finalize) approved = { id: row.id, version: row.version, replayed: false };
       }
     }
 
@@ -411,8 +434,8 @@ async function saveConsultation(
       }
     }
 
-    let scheduledTaskId: string | null = null;
-    if (finalize && body.followUpDate !== undefined && data.followUpDate) {
+    if (finalize && data.followUpDate
+      && (previous?.status !== 'FINALIZED' || body.followUpDate !== undefined || body.followUpInstructions !== undefined)) {
       const openTask = await tx.followUpTask.findFirst({
         where: { visitId: visit.id, status: { in: ['PENDING', 'RESCHEDULED'] } },
       });
@@ -427,8 +450,8 @@ async function saveConsultation(
             reminderVersion: dateChanged ? { increment: 1 } : undefined,
           },
         });
-        if (dateChanged) scheduledTaskId = updated.id;
-      } else {
+        if (dateChanged) await recordReminderDispatch(tx, updated, visit.clinic.timezone);
+      } else if (previous?.status !== 'FINALIZED' || followUpDate !== undefined) {
         const created = await tx.followUpTask.create({
           data: {
             clinicId: user.clinicId,
@@ -439,7 +462,7 @@ async function saveConsultation(
             instructions: data.followUpInstructions,
           },
         });
-        scheduledTaskId = created.id;
+        await recordReminderDispatch(tx, created, visit.clinic.timezone);
       }
     }
     if (finalize && body.followUpDate === null) {
@@ -466,9 +489,8 @@ async function saveConsultation(
       metadata: { visitId: visit.id, reason: body.reason ?? null },
       ip,
     });
-    return scheduledTaskId;
+    return approved;
   }, { isolationLevel: 'Serializable' });
-  if (taskId) await scheduleFollowUpReminder(taskId);
 }
 
 router.post(

@@ -4,6 +4,11 @@ import IORedis from 'ioredis';
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
 import { processFollowUpReminder } from './reminders';
+import { startReminderDispatch } from './reminder-dispatch';
+import { prisma } from '../lib';
+
+const connection = new IORedis(env.REDIS_URL, { maxRetriesPerRequest: null });
+const stopDispatch = startReminderDispatch();
 
 const worker = new Worker(
   'reminders',
@@ -14,7 +19,7 @@ const worker = new Worker(
       if (expectedDate) await processFollowUpReminder(job.data.taskId, expectedDate, occurrence);
     }
   },
-  { connection: new IORedis(env.REDIS_URL, { maxRetriesPerRequest: null }) },
+  { connection },
 );
 
 worker.on('failed', (job, error) => {
@@ -24,3 +29,17 @@ worker.on('failed', (job, error) => {
 worker.on('ready', () => {
   logger.info('Reminder worker is listening');
 });
+
+worker.on('error', (err) => logger.warn({ err }, 'Reminder worker connection failed'));
+connection.on('error', () => {
+  // BullMQ reports connection failures through the worker error event.
+});
+
+async function close() {
+  await Promise.all([stopDispatch(), worker.close()]);
+  connection.disconnect();
+  await prisma.$disconnect();
+}
+
+process.once('SIGTERM', () => void close());
+process.once('SIGINT', () => void close());

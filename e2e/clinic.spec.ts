@@ -57,6 +57,12 @@ test('doctor reviews, approves and retrieves a prescription from history', async
   await page.goto(`/consult/${entry.visit.id}`);
   await page.getByRole('button', { name: 'Start consultation' }).click();
   await page.getByLabel('Diagnosis', { exact: true }).fill('Fictional diagnosis');
+  await page.getByRole('navigation').getByRole('link', { name: 'Patients', exact: true }).first().click();
+  const warning = page.getByRole('dialog', { name: 'Leave consultation?' });
+  await expect(warning).toBeVisible();
+  await warning.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(page.getByLabel('Diagnosis', { exact: true })).toHaveValue('Fictional diagnosis');
+  await expect(page.getByLabel('Diagnosis', { exact: true })).toBeFocused();
   const names = page.getByLabel('Medicine name', { exact: true });
   await names.first().fill('Fictional teaching item');
   await page.getByLabel('Meal timing').selectOption('AFTER_FOOD');
@@ -64,6 +70,20 @@ test('doctor reviews, approves and retrieves a prescription from history', async
   await expect(names.nth(1)).toBeFocused();
   await page.getByLabel('Laboratory test').fill('Demo laboratory test');
   await page.getByLabel('Laboratory test').press('Enter');
+  await page.getByLabel('Follow-up date').fill(new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10));
+
+  // Revoke the cookie on the server while leaving the editor open and unsaved.
+  expect((await page.request.post('/api/auth/logout')).ok()).toBeTruthy();
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  const signIn = page.getByRole('dialog', { name: 'Sign in to continue' });
+  await signIn.getByLabel('Password').fill('Clinic#2026');
+  await signIn.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByText('Signed in again.', { exact: false })).toBeVisible();
+  await expect(names.first()).toHaveValue('Fictional teaching item');
+  const unsaved = await page.request.get(`/api/visits/${entry.visit.id}`);
+  expect((await unsaved.json()).visit.consultation).toBeNull();
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  await expect(page.getByText('Draft saved.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Review prescription' }).click();
   const review = page.getByRole('dialog', { name: 'Review prescription' });
   await expect(review.getByText('After food')).toBeVisible();
@@ -77,4 +97,16 @@ test('doctor reviews, approves and retrieves a prescription from history', async
   expect(pdfPath).toBeTruthy();
   const pdf = await page.request.get(pdfPath!);
   expect(pdf.headers()['content-type']).toContain('application/pdf');
+
+  await page.setViewportSize({ width: 320, height: 700 });
+  await expect(page.getByRole('heading', { name: 'Documents' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+  await page.goto('/tasks');
+  const followUp = page.getByRole('listitem').filter({ has: page.locator(`a[href="/patients/${patient.id}"]`) });
+  await followUp.getByRole('button', { name: 'Cancel follow-up' }).click();
+  const cancellation = page.getByRole('dialog', { name: 'Cancel follow-up' });
+  await cancellation.getByLabel('Cancellation reason').fill('Fictional follow-up cancelled');
+  await cancellation.getByRole('button', { name: 'Confirm cancellation' }).click();
+  await expect(followUp).toHaveCount(0);
 });

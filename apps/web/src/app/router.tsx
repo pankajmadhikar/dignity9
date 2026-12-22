@@ -1,4 +1,4 @@
-import { Navigate, Outlet, Route, BrowserRouter, Routes } from 'react-router-dom';
+import { Navigate, Outlet, Route, createBrowserRouter, createRoutesFromElements, RouterProvider } from 'react-router-dom';
 import { Shell } from '@/components/layouts/Shell';
 import { useAuth } from '@/features/auth/auth-context';
 import { LoginPage } from '@/features/auth/LoginPage';
@@ -48,26 +48,26 @@ function Home() {
   return <Navigate to={homeFor(user.role)} replace />;
 }
 
+const router = createBrowserRouter(createRoutesFromElements(
+  <>
+    <Route path="/login" element={<LoginPage />} />
+    <Route path="/portal/:token" element={<PortalPage />} />
+    <Route path="/" element={<Home />} />
+    <Route element={<AuthedShell />}>
+      <Route path="/doctor" element={<Allow roles={['DOCTOR']}><DoctorPage /></Allow>} />
+      <Route path="/queue" element={<Allow roles={['RECEPTIONIST', 'DOCTOR', 'ADMIN']}><QueuePage /></Allow>} />
+      <Route path="/patients" element={<Allow><PatientsPage /></Allow>} />
+      <Route path="/patients/new" element={<Allow roles={['RECEPTIONIST', 'DOCTOR', 'ADMIN']}><PatientsPage creating /></Allow>} />
+      <Route path="/patients/:id" element={<Allow><PatientPage /></Allow>} />
+      <Route path="/consult/:id" element={<Allow><ConsultPage /></Allow>} />
+      <Route path="/labs" element={<Allow roles={['DOCTOR', 'LAB', 'ADMIN', 'RECEPTIONIST']}><LabsPage /></Allow>} />
+      <Route path="/tasks" element={<Allow roles={['DOCTOR', 'RECEPTIONIST', 'ADMIN']}><TasksPage /></Allow>} />
+      <Route path="/admin" element={<Allow roles={['ADMIN', 'DOCTOR']}><AdminPage /></Allow>} />
+    </Route>
+    <Route path="*" element={<Navigate to="/" replace />} />
+  </>,
+));
+
 export function AppRouter() {
-  return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/portal/:token" element={<PortalPage />} />
-        <Route path="/" element={<Home />} />
-        <Route element={<AuthedShell />}>
-          <Route path="/doctor" element={<Allow roles={['DOCTOR']}><DoctorPage /></Allow>} />
-          <Route path="/queue" element={<Allow roles={['RECEPTIONIST', 'DOCTOR', 'ADMIN']}><QueuePage /></Allow>} />
-          <Route path="/patients" element={<Allow><PatientsPage /></Allow>} />
-          <Route path="/patients/new" element={<Allow roles={['RECEPTIONIST', 'DOCTOR', 'ADMIN']}><PatientsPage creating /></Allow>} />
-          <Route path="/patients/:id" element={<Allow><PatientPage /></Allow>} />
-          <Route path="/consult/:id" element={<Allow><ConsultPage /></Allow>} />
-          <Route path="/labs" element={<Allow roles={['DOCTOR', 'LAB', 'ADMIN', 'RECEPTIONIST']}><LabsPage /></Allow>} />
-          <Route path="/tasks" element={<Allow roles={['DOCTOR', 'RECEPTIONIST', 'ADMIN']}><TasksPage /></Allow>} />
-          <Route path="/admin" element={<Allow roles={['ADMIN', 'DOCTOR']}><AdminPage /></Allow>} />
-        </Route>
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </BrowserRouter>
-  );
+  return <RouterProvider router={router} />;
 }

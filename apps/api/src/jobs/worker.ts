@@ -36,7 +36,9 @@ connection.on('error', () => {
 });
 
 async function close() {
-  await Promise.all([stopDispatch(), worker.close()]);
+  // A worker that cannot reach Redis cannot acknowledge a job or wait for
+  // its blocking connection to become ready. BullMQ recovers stalled jobs.
+  await Promise.all([stopDispatch(), worker.close(connection.status !== 'ready')]);
   connection.disconnect();
   await prisma.$disconnect();
 }

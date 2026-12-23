@@ -7,6 +7,70 @@ test('receptionist reaches the live queue', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Desk' })).toBeVisible();
 });
 
+test('opt-in draft autosave pauses on failure and a confirmed draft survives tab closure', async ({ page, context }) => {
+  test.setTimeout(45_000);
+  await page.goto('/login');
+  await page.getByRole('button', { name: 'doctor@dignity.test' }).click();
+  await page.getByRole('button', { name: 'Enter clinic' }).click();
+  await expect(page.getByRole('heading', { name: 'Queue' })).toBeVisible();
+  const registration = await page.request.post('/api/patients', {
+    data: { fullName: 'Fictional Autosave Patient', mobile: '9234567031', sex: 'UNDISCLOSED', ageYears: 31, confirmDuplicate: true },
+  });
+  expect(registration.ok()).toBeTruthy();
+  const { patient } = await registration.json();
+  const checkIn = await page.request.post('/api/queue', { data: { patientId: patient.id, chiefComplaint: 'Fictional autosave exercise' } });
+  expect(checkIn.ok()).toBeTruthy();
+  const { entry } = await checkIn.json();
+  const path = `/consult/${entry.visit.id}`;
+  const readVisit = async () => (await (await context.request.get(`/api/visits/${entry.visit.id}`)).json()).visit;
+  await page.goto(path);
+  await page.getByRole('button', { name: 'Start consultation' }).click();
+  const diagnosis = page.getByRole('textbox', { name: 'Diagnosis', exact: true });
+  await diagnosis.fill('Fictional unfinished finding');
+  await expect(page.getByText('Unsaved changes.', { exact: true })).toBeVisible();
+  const reloadWarning = page.waitForEvent('dialog').then(async (dialog) => {
+    expect(dialog.type()).toBe('beforeunload');
+    await dialog.dismiss();
+  });
+  await page.evaluate(() => { setTimeout(() => window.location.reload(), 0); });
+  await reloadWarning;
+  await expect(diagnosis).toHaveValue('Fictional unfinished finding');
+  expect((await readVisit()).consultation).toBeNull();
+
+  const preference = page.getByRole('checkbox', { name: 'Automatically save unfinished drafts for this visit' });
+  await page.route(`**/api/visits/${entry.visit.id}/consultation`, (route) => route.abort(), { times: 1 });
+  await preference.check();
+  await expect(page.getByRole('alert').filter({ hasText: 'Automatic draft saving stopped' })).toBeVisible();
+  await expect(preference).not.toBeChecked();
+  await expect(diagnosis).toHaveValue('Fictional unfinished finding');
+  expect((await readVisit()).consultation).toBeNull();
+
+  // A rejected autosave must not replay in the background after sign-in.
+  expect((await page.request.post('/api/auth/logout')).ok()).toBeTruthy();
+  await preference.check();
+  const signIn = page.getByRole('dialog', { name: 'Sign in to continue' });
+  await signIn.getByLabel('Password').fill('Clinic#2026');
+  await signIn.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByText(/^Signed in again/)).toBeVisible();
+  await expect(preference).not.toBeChecked();
+  await expect(diagnosis).toHaveValue('Fictional unfinished finding');
+  expect((await readVisit()).consultation).toBeNull();
+
+  await preference.check();
+  await expect(page.getByText(/^Draft saved to clinic/)).toBeVisible();
+  const saved = await readVisit();
+  expect(saved.consultation).toMatchObject({ status: 'DRAFT', diagnosis: 'Fictional unfinished finding' });
+  expect(saved.prescriptions.some((item: { status: string }) => item.status === 'APPROVED')).toBe(false);
+  await page.close();
+  const reopened = await context.newPage();
+  await reopened.goto(path);
+  await expect(reopened.getByRole('textbox', { name: 'Diagnosis', exact: true })).toHaveValue('Fictional unfinished finding');
+  await expect(reopened.getByRole('checkbox', { name: 'Automatically save unfinished drafts for this visit' })).not.toBeChecked();
+  await reopened.getByRole('button', { name: 'Review prescription' }).click();
+  await reopened.getByRole('button', { name: 'Approve and complete' }).click();
+  await expect(reopened.getByText(/^Record approved/)).toBeVisible();
+});
+
 test('doctor opens today’s board', async ({ page }) => {
   await page.goto('/login');
   await page.getByRole('button', { name: 'doctor@dignity.test' }).click();

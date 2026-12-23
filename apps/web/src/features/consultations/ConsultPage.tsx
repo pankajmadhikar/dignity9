@@ -96,6 +96,8 @@ function VisitConsultation({ id }: { id: string }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyButton = useRef<HTMLButtonElement>(null);
   const [dirty, setDirty] = useState(false);
+  const [autoSave, setAutoSave] = useState(false);
+  const [autoSaving, setAutoSaving] = useState(false);
   const [signInRequired, setSignInRequired] = useState(false);
   const [signInError, setSignInError] = useState('');
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
@@ -129,6 +131,18 @@ function VisitConsultation({ id }: { id: string }) {
   useEffect(() => {
     if (reviewing) reviewHeading.current?.focus();
   }, [reviewing]);
+
+  const canAutoSave = user?.role === 'DOCTOR' && data?.visit.doctor?.id === user.id
+    && data.visit.queue?.status === 'IN_CONSULTATION' && data.visit.consultation?.status !== 'FINALIZED';
+  const pendingFields = Boolean(testName.trim() || symptomChoice.trim() || choiceDuration.trim() || diagnosisChoice.trim()
+    || items.some((item) => !item.medicineName.trim() && hasMedicineDetails(item)));
+  const draftPayload = autoSave && dirty && canAutoSave && !pendingFields ? JSON.stringify(body()) : null;
+
+  useEffect(() => {
+    if (!draftPayload || busy || reviewing || historyOpen || signInRequired || blocker.state === 'blocked') return;
+    const timer = window.setTimeout(() => void save(false, draftPayload), 2000);
+    return () => window.clearTimeout(timer);
+  }, [draftPayload, data, busy, reviewing, historyOpen, signInRequired, blocker.state]);
 
   function apply(payload: VisitPayload) {
     const note = payload.visit.consultation;
@@ -185,14 +199,15 @@ function VisitConsultation({ id }: { id: string }) {
     };
   }
 
-  async function save(finalize: boolean) {
+  async function save(finalize: boolean, automaticDraft?: string) {
     if (!data || busy) return;
-    if (!validatePendingFields()) return;
+    if (!automaticDraft && !validatePendingFields()) return;
+    setAutoSaving(Boolean(automaticDraft));
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      const payload = JSON.stringify(body());
+      const payload = automaticDraft ?? JSON.stringify(body());
       if (finalize && approvalAttempt.current?.payload !== payload) {
         approvalAttempt.current = { payload, key: crypto.randomUUID() };
       }
@@ -210,6 +225,7 @@ function VisitConsultation({ id }: { id: string }) {
       setNotice(finalize ? 'Record approved. You can print the prescription.' : 'Draft saved.');
       if (finalize && approval) setNotice(`Record approved. Prescription v${approval.version} is ready to print.`);
     } catch (err) {
+      setAutoSave(false);
       if (err instanceof ApiError && err.status === 401) {
         setReviewing(false);
         setSignInRequired(true);
@@ -217,9 +233,11 @@ function VisitConsultation({ id }: { id: string }) {
       }
       const message = err instanceof Error ? err.message : 'Could not save';
       const outcomeUnknown = finalize && (!(err instanceof ApiError) || err.status >= 500);
-      setError(outcomeUnknown ? 'Approval was not confirmed. Retry this same review to check the result without issuing a duplicate.' : message);
+      setError(outcomeUnknown ? 'Approval was not confirmed. Retry this same review to check the result without issuing a duplicate.'
+        : automaticDraft ? `Automatic draft saving stopped. Your edits are still open. ${message}` : message);
     } finally {
       setBusy(false);
+      setAutoSaving(false);
     }
   }
 
@@ -421,7 +439,7 @@ function VisitConsultation({ id }: { id: string }) {
       </div>
 
       <Card className="min-w-0 p-4 sm:p-5" onChangeCapture={(event) => {
-        if (event.target instanceof HTMLElement && event.target.closest('[data-template-controls]')) return;
+        if (event.target instanceof HTMLElement && event.target.closest('[data-editor-preference], [data-template-controls]')) return;
         if (event.target instanceof HTMLElement) lastEditorInput.current = event.target;
         setDirty(true);
       }}>
@@ -621,6 +639,17 @@ function VisitConsultation({ id }: { id: string }) {
                     {correcting ? 'Review correction' : 'Review prescription'}
                   </Button>
                 )}
+                {canAutoSave && <label data-editor-preference className="flex items-center gap-2 px-1 text-sm">
+                  <input type="checkbox" checked={autoSave} onChange={(event) => setAutoSave(event.target.checked)} />
+                  Automatically save unfinished drafts for this visit
+                </label>}
+                {!locked && <p className="w-full text-sm text-slate-600" role="status">
+                  {busy ? (autoSaving ? 'Saving draft automatically…' : 'Saving to clinic…')
+                    : dirty ? (autoSave && pendingFields ? 'Unsaved changes. Finish or clear the open entry before the draft can save.' : 'Unsaved changes.')
+                    : data.visit.consultation?.status === 'DRAFT'
+                      ? `Draft saved to clinic · ${formatWhen(data.visit.consultation.updatedAt)}`
+                      : correcting ? 'Approved version unchanged.' : 'No changes saved for this visit yet.'}
+                </p>}
               </div>
             )}
             {latestApproved && <div className="flex flex-wrap gap-2">

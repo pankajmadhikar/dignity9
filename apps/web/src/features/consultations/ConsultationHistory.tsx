@@ -1,21 +1,24 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Banner, Button, Modal } from '@/components/ui';
-import { formatDay, formatWhen, statusLabel } from '@/lib/format';
+import { formatDay, formatWhen, statusLabel, vitalSummary } from '@/lib/format';
 import { api } from '@/services/api';
-import type { FollowUp, LabOrder } from '@/types';
+import type { FollowUp, LabOrder, Vital } from '@/types';
 
 type History = {
   visits: Array<{ id: string; createdAt: string; chiefComplaint: string | null; diagnosis: string | null; prescriptions: Array<{ id: string; version: number }> }>;
   nextVisitAfter: string | null;
   labOrders: LabOrder[];
   followUps: FollowUp[];
+  latestVital: Vital | null;
 };
 
-export function ConsultationHistory({ patientId, patientName, onClose }: {
+export function ConsultationHistory({ patientId, visitId, patientName, onClose, onReturnFocus }: {
   patientId: string;
+  visitId: string;
   patientName: string;
   onClose: () => void;
+  onReturnFocus: () => void;
 }) {
   const [pages, setPages] = useState<string[]>([]);
   const after = pages.at(-1);
@@ -24,17 +27,22 @@ export function ConsultationHistory({ patientId, patientName, onClose }: {
     queryFn: ({ signal }) => api<History>(`/api/patients/${patientId}${after ? `?visitAfter=${encodeURIComponent(after)}` : ''}`, { signal }),
   });
   const record = history.data;
+  const visits = record?.visits.filter((visit) => visit.id !== visitId) ?? [];
   return (
-    <Modal title="Patient history" onClose={onClose}>
+    <Modal title="Patient history" onClose={onClose} onCloseAutoFocus={(event) => {
+      event.preventDefault();
+      onReturnFocus();
+    }}>
       <div className="max-h-[68vh] space-y-4 overflow-auto break-words pr-1 text-sm">
         <p className="font-medium">{patientName}</p>
         {history.isPending && <p role="status">Loading history…</p>}
         {history.isError && <Banner>{history.error.message}</Banner>}
         {record && <>
+          {!after && record.latestVital && <p>Latest recorded vitals: {vitalSummary(record.latestVital)} · {formatWhen(record.latestVital.recordedAt)}</p>}
           <section>
             <h3 className="font-serif text-xl">Visits and prescriptions</h3>
             <ul className="mt-2 divide-y divide-line">
-              {record.visits.map((visit) => (
+              {visits.map((visit) => (
                 <li key={visit.id} className="py-2">
                   <a className="font-medium text-teal underline" href={`/consult/${visit.id}`} target="_blank" rel="noreferrer">{formatWhen(visit.createdAt)}</a>
                   {visit.chiefComplaint && <p>{visit.chiefComplaint}</p>}
@@ -48,7 +56,7 @@ export function ConsultationHistory({ patientId, patientName, onClose }: {
                   </div>
                 </li>
               ))}
-              {!record.visits.length && <li>No visits to show.</li>}
+              {!visits.length && <li>No earlier visits on this page.</li>}
             </ul>
             <div className="mt-2 flex gap-2">
               {pages.length > 0 && <Button variant="secondary" onClick={() => setPages(pages.slice(0, -1))}>Newer visits</Button>}

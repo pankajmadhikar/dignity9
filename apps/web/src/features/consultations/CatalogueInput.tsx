@@ -27,7 +27,7 @@ export function CatalogueInput({ kind, label, value, onChange, onCommit, inputRe
     const timeout = window.setTimeout(() => setTerm(typed), 200);
     return () => window.clearTimeout(timeout);
   }, [focused, dismissed, disabled, typed]);
-  const searching = focused && !dismissed && !disabled && typed.length >= 2;
+  const searching = focused && !dismissed && !disabled && typed.length >= 2 && typed.length <= 160;
   const matches = useQuery({
     queryKey: ['catalogue-search', kind, term],
     enabled: searching && term === typed,

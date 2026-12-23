@@ -188,7 +188,7 @@ router.get(
     })) throw new HttpError(400, 'This history cursor is not valid for this patient');
 
     const clinical = canViewClinical(user.role);
-    const [visits, documents, labOrders, followUps, alerts] = await Promise.all([
+    const [visits, documents, labOrders, followUps, alerts, latestVital] = await Promise.all([
       prisma.visit.findMany({
         where: { patientId: patient.id, clinicId: user.clinicId },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -237,6 +237,14 @@ router.get(
         orderBy: { createdAt: 'desc' },
         take: 20,
       }),
+      clinical && !after ? prisma.vital.findFirst({
+        where: { visit: { patientId: patient.id, clinicId: user.clinicId } },
+        orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true, recordedAt: true, systolic: true, diastolic: true, pulse: true, temperatureC: true,
+          weightKg: true, heightCm: true, bmi: true, spo2: true, glucose: true,
+        },
+      }) : null,
     ]);
 
     await audit(prisma, {
@@ -251,6 +259,7 @@ router.get(
     res.json({
       access: clinical ? 'clinical' : user.role === 'LAB' ? 'laboratory' : 'operational',
       patient: presentPatient(patient, user.role),
+      latestVital,
       nextVisitAfter: visits.length > 50 ? visits[49].id : null,
       visits: visits.slice(0, 50).map((visit) => ({
         id: visit.id,

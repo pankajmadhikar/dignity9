@@ -66,6 +66,7 @@ export type QueueEntry = {
   position: number;
   calledAt?: string | null;
   startedAt?: string | null;
+  completedAt?: string | null;
   visit: {
     id: string;
     visitType: string;

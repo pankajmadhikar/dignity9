@@ -82,6 +82,7 @@ function VisitConsultation({ id }: { id: string }) {
   const [symptomDuration, setSymptomDuration] = useState('');
   const [examination, setExamination] = useState('');
   const [diagnosis, setDiagnosis] = useState('');
+  const [diagnosisChoice, setDiagnosisChoice] = useState('');
   const [clinicalNotes, setClinicalNotes] = useState('');
   const [treatmentPlan, setTreatmentPlan] = useState('');
   const [followUpDate, setFollowUpDate] = useState('');
@@ -271,9 +272,21 @@ function VisitConsultation({ id }: { id: string }) {
     addTestInput.current?.focus();
   }
 
+  function addDiagnosis(value: string) {
+    if (!value.trim()) return;
+    const updated = [diagnosis.trim(), value.trim()].filter(Boolean).join('\n');
+    if (updated.length > 1000) {
+      setError('Diagnoses exceed the maximum length of 1,000 characters.');
+      return;
+    }
+    setDiagnosis(updated);
+    setDiagnosisChoice('');
+    setDirty(true);
+  }
+
   function validatePendingFields() {
     setError('');
-    if (items.some(({ medicineName, ...item }) => !medicineName.trim() && Object.values(item).some((value) => value?.trim()))) {
+    if (items.some((item) => !item.medicineName.trim() && hasMedicineDetails(item))) {
       setError('Enter a medicine name for each completed row, or remove the unfinished row.');
       return false;
     }
@@ -284,6 +297,10 @@ function VisitConsultation({ id }: { id: string }) {
     }
     if (symptomChoice.trim() || choiceDuration.trim()) {
       setError('Add the symptom to the chart, or clear its search and duration fields before saving.');
+      return false;
+    }
+    if (diagnosisChoice.trim()) {
+      setError('Add the diagnosis to the chart, or clear its search field before saving.');
       return false;
     }
     return true;
@@ -300,8 +317,11 @@ function VisitConsultation({ id }: { id: string }) {
     requestAnimationFrame(() => reviewButton.current?.focus());
   }
 
-  if (!data && !error) return <p className="text-sm text-slate-500">Opening the chart…</p>;
-  if (!data) return <Banner>{error}</Banner>;
+  if (!data && !error) return <p role="status" className="text-sm text-slate-500">Opening the chart…</p>;
+  if (!data) return <div className="space-y-2">
+    <Banner>{error}</Banner>
+    <Button variant="secondary" onClick={() => window.location.reload()}>Retry opening chart</Button>
+  </div>;
 
   const doctorOwnsVisit = user?.role === 'DOCTOR' && data.visit.doctor?.id === user.id;
   const clinical = doctorOwnsVisit && (data.visit.queue?.status === 'IN_CONSULTATION' || data.visit.consultation?.status === 'FINALIZED');
@@ -313,20 +333,25 @@ function VisitConsultation({ id }: { id: string }) {
   const patient = data.visit.patient;
 
   return (
-    <div className="mx-auto grid max-w-6xl gap-5 xl:grid-cols-[340px_1fr]">
-      <div className="space-y-4">
+    <div className="mx-auto grid max-w-6xl grid-cols-1 items-start gap-4 xl:grid-cols-[300px_minmax(0,1fr)]">
+      <div className="min-w-0 space-y-3 break-words">
         <Card className="p-4">
           <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{patient.patientCode}</div>
           <h2 className="font-serif text-3xl leading-tight">{patient.fullName}</h2>
           <p className="text-sm text-slate-500">{patientLine(patient)}</p>
+          {patient.dateOfBirth && <p className="text-sm text-slate-500">Born {formatDay(patient.dateOfBirth)}</p>}
+          {patient.mobile && <p className="text-sm text-slate-500">{formatMobile(patient.mobile)}</p>}
           {patient.allergies && <p className="mt-2 text-sm text-rose-800">Allergies: {patient.allergies}</p>}
           {patient.medicalHistory && data.access === 'clinical' && <p className="mt-2 text-sm">{patient.medicalHistory}</p>}
-          <Link className="mt-2 inline-block text-sm text-teal underline" to={`/patients/${patient.id}`}>Full profile</Link>
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            {data.access === 'clinical' && <Button ref={historyButton} variant="secondary" onClick={() => setHistoryOpen(true)}>Patient history</Button>}
+            <Link className="text-sm text-teal underline" to={`/patients/${patient.id}`}>Full profile</Link>
+          </div>
         </Card>
         <Card className="p-4">
           <h3 className="font-serif text-xl">This visit</h3>
           <ul className="mt-2 space-y-2 text-sm">
-            {data.visit.vitals.map((vital) => (
+            {data.visit.vitals.slice(0, 1).map((vital) => (
               <li key={vital.id}>
                 <div>{vitalSummary(vital)}</div>
                 <div className="text-xs text-slate-500">
@@ -339,6 +364,11 @@ function VisitConsultation({ id }: { id: string }) {
             ))}
             {data.visit.vitals.length === 0 && <li className="text-slate-500">No vitals recorded.</li>}
           </ul>
+          {data.visit.vitals.length > 1 && <details className="mt-2 text-sm">
+            <summary className="cursor-pointer">Earlier readings this visit</summary>
+            <ul>{data.visit.vitals.slice(1).map((vital) => <li key={vital.id}>{formatWhen(vital.recordedAt)} · {vitalSummary(vital)}</li>)}</ul>
+          </details>}
+          {data.visit.followUp?.dueDate && <p className="mt-2 text-sm">Follow-up: {formatDay(data.visit.followUp.dueDate)}</p>}
           {doctorOwnsVisit && data.visit.queue?.status === 'IN_CONSULTATION' && (
             <div className="mt-3 space-y-3">
               <Button variant="secondary" onClick={() => setVitalsOpen(!vitalsOpen)}>{vitalsOpen ? 'Close vitals' : 'Record vitals'}</Button>
@@ -350,7 +380,7 @@ function VisitConsultation({ id }: { id: string }) {
                 setError('');
                 try {
                   await api(`/api/visits/${id}/vitals`, { method: 'POST', body: JSON.stringify(readings) });
-                  setData(await api<VisitPayload>(`/api/visits/${id}`));
+                  setData(await api<VisitPayload>(visitPath));
                   setVitalsOpen(false);
                 } catch (err) {
                   setError(err instanceof Error ? err.message : 'Could not record vitals');
@@ -375,9 +405,12 @@ function VisitConsultation({ id }: { id: string }) {
               <button
                 className="ml-2 underline"
                 onClick={async () => {
-                  await api(`/api/alerts/${alert.id}/acknowledge`, { method: 'POST' });
-                  const fresh = await api<VisitPayload>(`/api/visits/${id}`);
-                  setData(fresh);
+                  try {
+                    await api(`/api/alerts/${alert.id}/acknowledge`, { method: 'POST' });
+                    setData(await api<VisitPayload>(visitPath));
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Could not acknowledge the reading');
+                  }
                 }}
               >
                 Acknowledge
@@ -385,33 +418,10 @@ function VisitConsultation({ id }: { id: string }) {
             )}
           </Banner>
         ))}
-        <Card className="p-4">
-          <h3 className="font-serif text-xl">Earlier visits</h3>
-          <ul className="mt-2 space-y-3">
-            {data.history.map((visit) => (
-              <li key={visit.id} className="border-t border-line pt-3 text-sm first:border-0 first:pt-0">
-                <div className="font-medium">{formatWhen(visit.createdAt)}</div>
-                <div>{visit.chiefComplaint}</div>
-                {visit.diagnosis && <div className="text-slate-600">{visit.diagnosis}</div>}
-                {visit.vitals && <div className="text-xs text-slate-500">{vitalSummary(visit.vitals)}</div>}
-                {visit.prescriptions[0]?.items?.map((item, index) => (
-                  <div key={index} className="text-xs text-slate-600">
-                    {item.medicineName} {item.strength} {item.frequency}
-                  </div>
-                ))}
-                {visit.prescriptions.map((prescription) => (
-                  <a key={prescription.id} className="mr-2 inline-block text-xs text-teal underline" href={`/api/prescriptions/${prescription.id}/pdf`} target="_blank" rel="noreferrer">
-                    Print v{prescription.version}
-                  </a>
-                ))}
-              </li>
-            ))}
-            {data.history.length === 0 && <li className="text-sm text-slate-500">No earlier visits.</li>}
-          </ul>
-        </Card>
       </div>
 
-      <Card className="p-5" onChangeCapture={(event) => {
+      <Card className="min-w-0 p-4 sm:p-5" onChangeCapture={(event) => {
+        if (event.target instanceof HTMLElement && event.target.closest('[data-template-controls]')) return;
         if (event.target instanceof HTMLElement) lastEditorInput.current = event.target;
         setDirty(true);
       }}>
@@ -432,7 +442,9 @@ function VisitConsultation({ id }: { id: string }) {
                 <h2 className="font-serif text-3xl">Consultation</h2>
                 <p className="text-sm text-slate-500">{formatWhen(data.visit.createdAt)} · {data.visit.doctor?.name ?? user?.name}</p>
               </div>
-              {data.visit.consultation && <Badge value={data.visit.consultation.status}>{data.visit.consultation.status}</Badge>}
+              <Badge value={locked ? 'APPROVED' : 'DRAFT'}>
+                {reviewing ? 'Pending review' : correcting ? 'Draft correction' : locked ? 'Approved' : data.visit.consultation ? 'Draft' : 'New visit'}
+              </Badge>
             </div>
             {notice && <Banner tone="info">{notice}</Banner>}
             {error && <Banner>{error}</Banner>}
@@ -444,55 +456,52 @@ function VisitConsultation({ id }: { id: string }) {
                 {clinical && <Button className="ml-3" variant="secondary" onClick={() => setCorrecting(true)}>Correct record</Button>}
               </Banner>
             )}
+            {clinical && !locked && <p className="text-sm text-slate-600">Save a draft to resume later. Approval requires a complaint or clinical finding. Name any medicine row you start.</p>}
+            <h3 className="font-serif text-2xl">Complaints and findings</h3>
             <Field label="Chief complaint">
-              <TextInput value={complaint} disabled={locked || !clinical} onChange={(event) => setComplaint(event.target.value)} />
+              <CatalogueInput inputRef={complaintInput} kind="SYMPTOM" label="Chief complaint" maxLength={500} value={complaint} disabled={busy || locked || !clinical} onChange={(value) => { setComplaint(value); setDirty(true); }} />
             </Field>
-            <div className="grid gap-3 md:grid-cols-2">
-              <Field label="Symptoms">
-                <TextArea value={symptoms} disabled={locked || !clinical} onChange={(event) => setSymptoms(event.target.value)} />
-              </Field>
-              <Field label="Examination">
-                <TextArea value={examination} disabled={locked || !clinical} onChange={(event) => setExamination(event.target.value)} />
-              </Field>
-            </div>
             {clinical && !locked && (
-              <div className="flex flex-wrap items-end gap-2">
-                <Field label="Add symptom from suggestions">
-                  <TextInput list="symptom-suggestions" value={symptomChoice} onChange={(event) => setSymptomChoice(event.target.value)} onKeyDown={(event) => {
-                    if (event.key === 'Enter' && symptomChoice.trim()) {
-                      event.preventDefault();
-                      setSymptoms([symptoms.trim(), symptomChoice.trim()].filter(Boolean).join(', '));
-                      setDirty(true);
-                      setSymptomChoice('');
-                    }
-                  }} />
+              <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,9rem)_auto]">
+                <Field label="Find a symptom">
+                  <CatalogueInput kind="SYMPTOM" label="Find a symptom" value={symptomChoice} onChange={(value) => { setSymptomChoice(value); setDirty(true); }} disabled={busy} />
                 </Field>
-                <Button variant="secondary" disabled={!symptomChoice.trim()} onClick={() => {
-                  setSymptoms([symptoms.trim(), symptomChoice.trim()].filter(Boolean).join(', '));
-                  setDirty(true);
-                  setSymptomChoice('');
-                }}>Add symptom</Button>
+                <Field label="Duration for this symptom">
+                  <TextInput list="symptom-duration" maxLength={80} value={choiceDuration} onChange={(event) => setChoiceDuration(event.target.value)}
+                    onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addSymptom(symptomChoice); } }} />
+                </Field>
+                <Button variant="secondary" disabled={!symptomChoice.trim()} onClick={() => addSymptom(symptomChoice)}>Add symptom</Button>
               </div>
             )}
-            <Field label="Symptom duration">
-              <TextInput list="symptom-duration" placeholder="e.g. 3 days" value={symptomDuration} disabled={locked || !clinical} onChange={(event) => setSymptomDuration(event.target.value)} />
+            <Field label="Symptoms">
+              <TextArea value={symptoms} maxLength={4000} placeholder="Add symptoms above, or edit and remove entries here." disabled={locked || !clinical} onChange={(event) => setSymptoms(event.target.value)} />
             </Field>
+            {(symptomDuration || (clinical && !locked)) && <Field label="Visit-wide symptom duration (optional)">
+              <TextInput list="symptom-duration" value={symptomDuration} disabled={locked || !clinical} onChange={(event) => setSymptomDuration(event.target.value)} />
+            </Field>}
+            {clinical && !locked && <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+              <Field label="Find a diagnosis">
+                <CatalogueInput kind="DIAGNOSIS" label="Find a diagnosis" value={diagnosisChoice} disabled={busy}
+                  onChange={(value) => { setDiagnosisChoice(value); setDirty(true); }} onCommit={addDiagnosis} />
+              </Field>
+              <Button variant="secondary" disabled={!diagnosisChoice.trim()} onClick={() => addDiagnosis(diagnosisChoice)}>Add diagnosis</Button>
+            </div>}
             <Field label="Diagnosis">
-              <TextInput list="diagnosis-suggestions" value={diagnosis} disabled={locked || !clinical} onChange={(event) => setDiagnosis(event.target.value)} />
+              <TextArea maxLength={1000} value={diagnosis} placeholder="Enter or edit diagnoses, one per line." disabled={locked || !clinical} onChange={(event) => setDiagnosis(event.target.value)} />
             </Field>
-            <Field label="Clinical notes">
-              <TextArea value={clinicalNotes} disabled={locked || !clinical} onChange={(event) => setClinicalNotes(event.target.value)} />
-            </Field>
-            <Field label="Treatment plan">
-              <TextArea value={treatmentPlan} disabled={locked || !clinical} onChange={(event) => setTreatmentPlan(event.target.value)} />
-            </Field>
+            <details className="space-y-3">
+              <summary className="cursor-pointer text-sm font-medium">Examination, clinical notes and treatment plan</summary>
+              <Field label="Examination"><TextArea value={examination} disabled={locked || !clinical} onChange={(event) => setExamination(event.target.value)} /></Field>
+              <Field label="Clinical notes"><TextArea value={clinicalNotes} disabled={locked || !clinical} onChange={(event) => setClinicalNotes(event.target.value)} /></Field>
+              <Field label="Treatment plan"><TextArea value={treatmentPlan} disabled={locked || !clinical} onChange={(event) => setTreatmentPlan(event.target.value)} /></Field>
+            </details>
 
             <div>
               <div className="mb-2 font-serif text-2xl">Prescription</div>
               {clinical && !locked && (
-                <div className="mb-3">
-                  <PrescriptionTemplates items={items} onApply={(template) => {
-                    setItems(template.items);
+                <div className="mb-3" data-template-controls>
+                  <PrescriptionTemplates items={items} occupied={items.filter(hasMedicineDetails).length} onApply={(template) => {
+                    setItems((current) => [...current.filter(hasMedicineDetails), ...template.items]);
                     setDirty(true);
                     if (template.advice && !prescriptionNotes.trim()) setPrescriptionNotes(template.advice);
                   }} />
@@ -500,19 +509,19 @@ function VisitConsultation({ id }: { id: string }) {
               )}
               <div className="space-y-3">
                 {items.map((item, index) => (
-                  <fieldset key={index} disabled={locked || !clinical} className="rounded-xl border border-line bg-white p-3">
+                  <fieldset key={index} disabled={locked || !clinical} className="min-w-0 rounded-xl border border-line bg-white p-3">
                     <legend className="px-1 text-xs font-semibold text-slate-600">Medicine {index + 1}</legend>
                     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                      <Field label="Medicine name"><TextInput ref={(input) => { medicineInputs.current[index] = input; }} list="medicine-suggestions" value={item.medicineName} onChange={(event) => updateItem(index, 'medicineName', event.target.value)} /></Field>
+                      <Field label="Medicine name"><CatalogueInput inputRef={(input) => { medicineInputs.current[index] = input; }} kind="MEDICINE" label="Medicine name" value={item.medicineName} disabled={busy || locked || !clinical} onChange={(value) => updateItem(index, 'medicineName', value)} /></Field>
                       <Field label="Formulation"><TextInput list="formulation-options" value={item.formulation ?? ''} onChange={(event) => updateItem(index, 'formulation', event.target.value)} /></Field>
                       <Field label="Strength"><TextInput value={item.strength ?? ''} onChange={(event) => updateItem(index, 'strength', event.target.value)} /></Field>
                       <Field label="Dose"><TextInput value={item.dosage ?? ''} onChange={(event) => updateItem(index, 'dosage', event.target.value)} /></Field>
-                      <Field label="Frequency"><TextInput list="frequency-options" value={item.frequency ?? ''} onChange={(event) => updateItem(index, 'frequency', event.target.value)} /></Field>
+                      <Field label="Frequency"><TextInput value={item.frequency ?? ''} onChange={(event) => updateItem(index, 'frequency', event.target.value)} /></Field>
                       <Field label="Meal timing"><Select value={item.mealTiming ?? ''} onChange={(event) => updateItem(index, 'mealTiming', event.target.value)}>
                         <option value="">Not specified</option>
                         {Object.entries(timingLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                       </Select></Field>
-                      <Field label="Duration"><TextInput list="treatment-duration" value={item.duration ?? ''} onChange={(event) => updateItem(index, 'duration', event.target.value)} /></Field>
+                      <Field label="Duration"><TextInput value={item.duration ?? ''} onChange={(event) => updateItem(index, 'duration', event.target.value)} /></Field>
                       <Field label="Route"><TextInput value={item.route ?? ''} onChange={(event) => updateItem(index, 'route', event.target.value)} /></Field>
                       <Field label="Quantity"><TextInput value={item.quantity ?? ''} onChange={(event) => updateItem(index, 'quantity', event.target.value)} /></Field>
                     </div>
@@ -524,13 +533,15 @@ function VisitConsultation({ id }: { id: string }) {
                         }
                       }} />
                     </Field></div>
-                    {clinical && !locked && items.length > 1 && (
-                      <button className="mt-2 text-xs text-rose-800" onClick={() => {
-                        setItems(items.filter((_, itemIndex) => itemIndex !== index));
-                        setDirty(true);
-                      }}>
-                        Remove medicine
-                      </button>
+                    {clinical && !locked && (items.length > 1 || hasMedicineDetails(item)) && (
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        <Button type="button" variant="ghost" disabled={index === 0} aria-label={`Move medicine ${index + 1} up`} onClick={() => moveMedicine(index, -1)}>Move up</Button>
+                        <Button type="button" variant="ghost" disabled={index === items.length - 1} aria-label={`Move medicine ${index + 1} down`} onClick={() => moveMedicine(index, 1)}>Move down</Button>
+                        <Button type="button" variant="ghost" className="text-rose-800" onClick={() => {
+                          setItems(items.length === 1 ? [emptyItem()] : items.filter((_, itemIndex) => itemIndex !== index));
+                          setDirty(true);
+                        }}>Remove medicine</Button>
+                      </div>
                     )}
                   </fieldset>
                 ))}
@@ -540,15 +551,10 @@ function VisitConsultation({ id }: { id: string }) {
                   Add medicine
                 </Button>
               )}
-              <div className="mt-3">
-                <Field label="Prescription instructions">
-                  <TextArea value={prescriptionNotes} disabled={locked || !clinical} onChange={(event) => setPrescriptionNotes(event.target.value)} />
-                </Field>
-              </div>
             </div>
 
             <div>
-              <div className="font-serif text-2xl">Tests and follow-up</div>
+              <h3 className="font-serif text-2xl">Laboratory tests</h3>
               <div className="mt-2 flex flex-wrap gap-2">
                 {labTests.map((test) => (
                   <button key={test} className="rounded-full bg-stone-200 px-3 py-1 text-xs" onClick={() => {
@@ -563,22 +569,25 @@ function VisitConsultation({ id }: { id: string }) {
                 ))}
               </div>
               {clinical && !locked && (
-                <div className="mt-2 flex gap-2">
-                  <TextInput ref={addTestInput} list="test-suggestions" aria-label="Laboratory test" placeholder="Find a laboratory test" value={testName} onChange={(event) => setTestName(event.target.value)} onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault();
-                      addTest();
-                    }
-                  }} />
+                <div className="mt-2 grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+                  <Field label="Laboratory test">
+                    <CatalogueInput inputRef={addTestInput} kind="LAB_TEST" label="Laboratory test" value={testName} disabled={busy || labTests.length >= 20} onChange={(value) => { setTestName(value); setDirty(true); }} onCommit={addTest} />
+                  </Field>
                   <Button
                     variant="secondary"
                     disabled={labTests.length >= 20}
-                    onClick={addTest}
+                    onClick={() => addTest(testName)}
                   >
                     Add test
                   </Button>
                 </div>
               )}
+            </div>
+            <div className="space-y-3">
+              <h3 className="font-serif text-2xl">Advice and follow-up</h3>
+              <Field label="Prescription instructions">
+                <TextArea value={prescriptionNotes} disabled={locked || !clinical} onChange={(event) => setPrescriptionNotes(event.target.value)} />
+              </Field>
               <div className="mt-3 grid gap-3 md:grid-cols-2">
                 <Field label="Follow-up date">
                   <div className="flex gap-2">
@@ -603,7 +612,7 @@ function VisitConsultation({ id }: { id: string }) {
             )}
 
             {clinical && (
-              <div className="flex flex-wrap gap-2">
+              <div className="sticky bottom-16 z-10 flex flex-wrap gap-2 border-t border-line bg-card py-2 md:bottom-0">
                 {!locked && data.visit.consultation?.status !== 'FINALIZED' && (
                   <Button variant="secondary" disabled={busy} onClick={() => void save(false)}>Save draft</Button>
                 )}
@@ -624,19 +633,18 @@ function VisitConsultation({ id }: { id: string }) {
           </fieldset>
         )}
       </Card>
-      <datalist id="medicine-suggestions">{suggestions('MEDICINE').map(({ label }) => <option key={label} value={label} />)}</datalist>
-      <datalist id="symptom-suggestions">{suggestions('SYMPTOM').map(({ label }) => <option key={label} value={label} />)}</datalist>
-      <datalist id="diagnosis-suggestions">{suggestions('DIAGNOSIS').map(({ label }) => <option key={label} value={label} />)}</datalist>
-      <datalist id="test-suggestions">{suggestions('LAB_TEST').map(({ label }) => <option key={label} value={label} />)}</datalist>
       <datalist id="formulation-options">{['Tablet', 'Capsule', 'Syrup', 'Suspension', 'Drops', 'Cream', 'Injection'].map((label) => <option key={label} value={label} />)}</datalist>
-      <datalist id="frequency-options">{['Once daily', 'Twice daily', 'Three times daily', 'At bedtime', 'As needed'].map((label) => <option key={label} value={label} />)}</datalist>
       <datalist id="symptom-duration">{['Since today', '1 day', '2 days', '3 days', '1 week', '2 weeks', '1 month'].map((label) => <option key={label} value={label} />)}</datalist>
-      <datalist id="treatment-duration">{['1 day', '3 days', '5 days', '7 days', '14 days', '30 days'].map((label) => <option key={label} value={label} />)}</datalist>
+      {historyOpen && <ConsultationHistory patientId={patient.id} visitId={id} patientName={patient.fullName}
+        onClose={() => setHistoryOpen(false)} onReturnFocus={() => historyButton.current?.focus()} />}
       {reviewing && <Modal title="Review prescription" onClose={closeReview}>
-        <div className="max-h-[65vh] space-y-3 overflow-auto text-sm">
+        <div className="max-h-[65vh] space-y-3 overflow-auto break-words text-sm">
           <h3 className="font-semibold" tabIndex={-1} ref={reviewHeading}>{patient.fullName} · {patient.patientCode}</h3>
           {error && <Banner>{error}</Banner>}
-          {diagnosis.trim() && <p>Diagnosis: {diagnosis}</p>}
+          {complaint.trim() && <p>Complaint: {complaint}</p>}
+          {symptoms.trim() && <p className="whitespace-pre-line">Symptoms: {symptoms}</p>}
+          {data.visit.vitals[0] && <p>Latest vitals: {vitalSummary(data.visit.vitals[0])}</p>}
+          {diagnosis.trim() && <p className="whitespace-pre-line">Diagnosis: {diagnosis}</p>}
           {items.some((item) => item.medicineName.trim()) ? <ol className="list-decimal space-y-2 pl-5">
             {items.filter((item) => item.medicineName.trim()).map((item, index) => (
               <li key={index}>
@@ -697,5 +705,20 @@ function VisitConsultation({ id }: { id: string }) {
   function updateItem(index: number, key: keyof RxItem, value: string) {
     const fieldValue = key === 'mealTiming' && value === '' ? null : value;
     setItems((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, [key]: fieldValue } : item)));
+    setDirty(true);
   }
+
+  function moveMedicine(index: number, offset: number) {
+    setItems((current) => {
+      const updated = [...current];
+      [updated[index], updated[index + offset]] = [updated[index + offset], updated[index]];
+      return updated;
+    });
+    setDirty(true);
+  }
+}
+
+function hasMedicineDetails(item: RxItem) {
+  return [item.medicineName, item.formulation, item.strength, item.dosage, item.frequency, item.duration,
+    item.route, item.quantity, item.instructions, item.mealTiming].some((value) => Boolean(value?.trim()));
 }

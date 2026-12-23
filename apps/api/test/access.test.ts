@@ -61,6 +61,24 @@ describe('clinic access boundaries', () => {
     expect(response.status).toBe(401);
   });
 
+  it('searches one clinic catalogue category with a literal, bounded partial match', async () => {
+    const doctor = await login('doctor@test.clinic');
+    const desk = await login('reception@test.clinic');
+    const other = await login('outsider@test.clinic');
+    const labels = Array.from({ length: 14 }, (_, index) => `Training tablet ${index}`);
+    await doctor.put('/api/catalogue/MEDICINE').send({ labels }).expect(204);
+    await doctor.put('/api/catalogue/SYMPTOM').send({ labels: ['Training complaint'] }).expect(204);
+    const search = '/api/catalogue?kind=MEDICINE&q=TRAIN';
+    await desk.get(search).expect(403);
+    expect((await other.get(search).expect(200)).body.entries).toEqual([]);
+    const { entries } = (await doctor.get(search).expect(200)).body;
+    expect(entries).toHaveLength(12);
+    expect(entries.every((entry: { kind: string }) => entry.kind === 'MEDICINE')).toBe(true);
+    expect((await doctor.get('/api/catalogue?kind=MEDICINE&q=%25%25').expect(200)).body.entries).toEqual([]);
+    expect((await doctor.get('/api/catalogue').expect(200)).body.entries).toHaveLength(15);
+    await doctor.get('/api/catalogue?kind=MEDICINE&q=x').expect(400);
+  });
+
   it('warns before creating a duplicate patient', async () => {
     const desk = await login('reception@test.clinic');
     const first = await desk.post('/api/patients').send({
@@ -248,12 +266,25 @@ describe('clinic access boundaries', () => {
       id: `history-${String(index).padStart(2, '0')}`, clinicId: clinic.id, patientId: patient.id,
       visitType: 'WALK_IN', createdAt: new Date('2026-01-01'),
     })) });
+    const recorder = await prisma.user.findUniqueOrThrow({ where: { email: 'doctor@test.clinic' } });
+    const reading = await prisma.vital.create({
+      data: { visitId: 'history-00', recordedById: recorder.id, pulse: 72 },
+    });
     const fresh = (await desk.get(`/api/patients/${patient.id}`).expect(200)).body;
     expect(fresh.visits).toHaveLength(50);
+    expect(fresh.latestVital).toBeNull();
     const older = (await desk.get(`/api/patients/${patient.id}`).query({ visitAfter: fresh.nextVisitAfter }).expect(200)).body;
     expect(older.visits.map(({ id }: { id: string }) => id)).toEqual(['history-01', 'history-00']);
     await desk.get(`/api/patients/${other.id}`).query({ visitAfter: fresh.nextVisitAfter }).expect(400);
     expect((await desk.get('/api/patients').query({ q: '+91 92345 67018' }).expect(200)).body.patients[0].id).toBe(patient.id);
+    const doctor = await login('doctor@test.clinic');
+    expect((await doctor.get(`/api/patients/${patient.id}`).expect(200)).body.latestVital.id).toBe(reading.id);
+    expect((await doctor.get(`/api/patients/${other.id}`).expect(200)).body.latestVital).toBeNull();
+    const visitPath = '/api/visits/history-51';
+    expect((await doctor.get(visitPath).expect(200)).body.history).toHaveLength(20);
+    const lean = (await doctor.get(visitPath).query({ history: '0' }).expect(200)).body;
+    expect(lean.visit.patient.id).toBe(patient.id);
+    expect(lean.history).toEqual([]);
   });
 
   it('preserves a consultation draft and shares only reviewed reports present when a link was issued', async () => {

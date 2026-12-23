@@ -23,7 +23,13 @@ router.get(
     const today = clinicToday(clinic.timezone);
     const tokenDate = dateFromYmd(today);
     const entries = await prisma.queueEntry.findMany({
-      where: { clinicId: user.clinicId, tokenDate },
+      where: {
+        clinicId: user.clinicId,
+        OR: user.role === 'DOCTOR' ? [
+          { tokenDate },
+          { status: { in: ['CALLED', 'IN_CONSULTATION'] }, visit: { doctorId: user.id } },
+        ] : [{ tokenDate }],
+      },
       include: {
         visit: {
           include: {
@@ -34,12 +40,13 @@ router.get(
         },
       },
     });
-    const count = (status: string) => entries.filter((entry) => entry.status === status).length;
+    const todayEntries = entries.filter((entry) => entry.tokenDate.getTime() === tokenDate.getTime());
+    const count = (status: string) => todayEntries.filter((entry) => entry.status === status).length;
     const active = entries.find(
       (entry) =>
         (entry.status === 'IN_CONSULTATION' || entry.status === 'CALLED') && entry.visit.doctorId === user.id,
     );
-    const waiting = entries
+    const waiting = todayEntries
       .filter((entry) => ['WAITING', 'REGISTERED'].includes(entry.status) && (!entry.visit.doctorId || entry.visit.doctorId === user.id))
       .sort((a, b) => (a.priority === b.priority ? a.position - b.position : a.priority === 'EMERGENCY' ? -1 : 1));
     const [reportReviews, followUps, alerts] = await Promise.all([
@@ -82,7 +89,7 @@ router.get(
       active: active ?? null,
       next: waiting[0] ?? null,
       waiting,
-      completed: entries.filter((entry) => entry.status === 'COMPLETED' && entry.visit.doctorId === user.id)
+      completed: todayEntries.filter((entry) => entry.status === 'COMPLETED' && entry.visit.doctorId === user.id)
         .sort((a, b) => (b.completedAt?.getTime() ?? 0) - (a.completedAt?.getTime() ?? 0)).slice(0, 20),
       reportReviews: canViewClinical(user.role) || user.role === 'LAB' ? reportReviews : [],
       followUps,
@@ -325,7 +332,7 @@ async function saveConsultation(
             : undefined,
     };
     if (finalize && ![data.diagnosis, data.symptoms, data.examination, data.clinicalNotes, data.treatmentPlan,
-      body.chiefComplaint ?? visit.chiefComplaint].some(Boolean)) {
+      body.chiefComplaint === undefined ? visit.chiefComplaint : body.chiefComplaint].some(Boolean)) {
       throw new HttpError(400, 'Record a clinical finding or complaint before completing the visit');
     }
 

@@ -3,14 +3,15 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '@/services/api';
 import { useAuth } from '@/features/auth/auth-context';
-import { formatDay, formatMobile, formatWhen, patientLine, statusLabel } from '@/lib/format';
-import type { ClinicalAlert, FollowUp, LabOrder, Patient } from '@/types';
+import { formatDay, formatMobile, formatWhen, patientLine, statusLabel, vitalSummary } from '@/lib/format';
+import type { ClinicalAlert, FollowUp, LabOrder, Patient, Vital } from '@/types';
 import { PatientForm } from '@/components/forms/PatientForm';
 import { Badge, Banner, Button, Card } from '@/components/ui';
 
 type Chart = {
   access: string;
   patient: Patient;
+  latestVital: Vital | null;
   visits: Array<{
     id: string;
     createdAt: string;
@@ -37,10 +38,10 @@ function PatientChart({ id }: { id: string }) {
   const queryClient = useQueryClient();
   const [pages, setPages] = useState<string[]>([]);
   const visitAfter = pages.at(-1);
-  const chartQuery = useQuery({ queryKey: ['patient', id], queryFn: () => api<Chart>(`/api/patients/${id}`) });
+  const chartQuery = useQuery({ queryKey: ['patient', id], queryFn: ({ signal }) => api<Chart>(`/api/patients/${id}`, { signal }) });
   const historyQuery = useQuery({
     queryKey: ['patient', id, 'visits', visitAfter],
-    queryFn: () => api<Chart>(`/api/patients/${id}?visitAfter=${encodeURIComponent(visitAfter ?? '')}`),
+    queryFn: ({ signal }) => api<Chart>(`/api/patients/${id}?visitAfter=${encodeURIComponent(visitAfter ?? '')}`, { signal }),
     enabled: Boolean(visitAfter),
   });
   const [editing, setEditing] = useState(false);
@@ -66,8 +67,13 @@ function PatientChart({ id }: { id: string }) {
         <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{patient.patientCode}</div>
         <h2 className="font-serif text-3xl leading-tight">{patient.fullName}</h2>
         <p className="text-sm text-slate-500">{patientLine(patient)} · {formatMobile(patient.mobile)}</p>
+        {patient.dateOfBirth && <p className="text-sm text-slate-500">Born {formatDay(patient.dateOfBirth)}</p>}
         {patient.allergies && <p className="mt-3 text-sm text-rose-800">Allergies: {patient.allergies}</p>}
-        {patient.medicalHistory && <p className="mt-2 text-sm">{patient.medicalHistory}</p>}
+        {patient.medicalHistory && <p className="mt-2 text-sm"><strong>Medical history:</strong> {patient.medicalHistory}</p>}
+        {chart.latestVital && <div className="mt-3 text-sm">
+          <p className="font-medium">Latest recorded vitals</p>
+          <p>{vitalSummary(chart.latestVital)} · {formatWhen(chart.latestVital.recordedAt)}</p>
+        </div>}
         {patient.address && <p className="mt-2 text-sm text-slate-600">{patient.address}</p>}
         <p className="mt-3 text-xs text-slate-500">
           WhatsApp {patient.consentWhatsapp ? 'allowed' : 'not consented'} · SMS {patient.consentSms ? 'allowed' : 'not consented'}

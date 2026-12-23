@@ -12,7 +12,7 @@ test('doctor opens today’s board', async ({ page }) => {
   await page.getByRole('button', { name: 'doctor@dignity.test' }).click();
   await page.getByRole('button', { name: 'Enter clinic' }).click();
   await expect(page.getByText('Live queue')).toBeVisible();
-  await expect(page.getByText('Waiting')).toBeVisible();
+  await expect(page.getByText(/^Waiting: \d+/)).toBeVisible();
 });
 
 test('switching patients at the desk clears visit details', async ({ page }) => {
@@ -39,6 +39,15 @@ test('doctor reviews, approves and retrieves a prescription from history', async
   await page.getByRole('button', { name: 'doctor@dignity.test' }).click();
   await page.getByRole('button', { name: 'Enter clinic' }).click();
   await expect(page.getByRole('heading', { name: 'Queue' })).toBeVisible();
+  for (const [kind, label] of [
+    ['SYMPTOM', 'Fictional fever'], ['DIAGNOSIS', 'Fictional diagnosis entry'],
+    ['MEDICINE', 'Fictional teaching item'], ['LAB_TEST', 'Demo laboratory test'],
+  ]) {
+    expect((await page.request.put(`/api/catalogue/${kind}`, { data: { labels: [label] } })).ok()).toBeTruthy();
+  }
+  expect((await page.request.post('/api/prescription-templates', {
+    data: { name: 'Fictional teaching template', items: [{ medicineName: 'Fictional template item' }], advice: null },
+  })).ok()).toBeTruthy();
 
   const patientResponse = await page.request.post('/api/patients', {
     data: {
@@ -54,22 +63,57 @@ test('doctor reviews, approves and retrieves a prescription from history', async
   const checkIn = await page.request.post('/api/queue', { data: { patientId: patient.id, chiefComplaint: 'Fictional browser test' } });
   expect(checkIn.ok()).toBeTruthy();
   const { entry } = await checkIn.json();
-  await page.goto(`/consult/${entry.visit.id}`);
+  await page.getByRole('link', { name: `Open chart for ${patient.fullName}` }).click();
   await page.getByRole('button', { name: 'Start consultation' }).click();
-  await page.getByLabel('Diagnosis', { exact: true }).fill('Fictional diagnosis');
+  const selectSuggestion = async (name: string, partial: string, suggestion: string) => {
+    const input = page.getByRole('combobox', { name, exact: true });
+    await input.fill(partial);
+    await expect(page.getByRole('option', { name: suggestion, exact: true })).toBeVisible();
+    await input.press('ArrowDown');
+    await input.press('Enter');
+  };
+  await selectSuggestion('Find a symptom', 'fev', 'Fictional fever');
+  await page.getByLabel('Duration for this symptom').fill('2 days');
+  await page.getByRole('button', { name: 'Add symptom' }).click();
+  await expect(page.getByRole('textbox', { name: 'Symptoms', exact: true })).toHaveValue('Fictional fever — 2 days');
+  await selectSuggestion('Find a diagnosis', 'diagnosis e', 'Fictional diagnosis entry');
+  const diagnosis = page.getByRole('textbox', { name: 'Diagnosis', exact: true });
+  await expect(diagnosis).toHaveValue('Fictional diagnosis entry');
+  await diagnosis.fill('Fictional diagnosis');
+  const historyButton = page.getByRole('button', { name: 'Patient history' });
+  await historyButton.click();
+  const history = page.getByRole('dialog', { name: 'Patient history' });
+  await expect(history.getByText(patient.fullName)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(historyButton).toBeFocused();
+  for (const width of [1440, 1024, 768, 320]) {
+    await page.setViewportSize({ width, height: 760 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await diagnosis.press('End');
   await page.getByRole('navigation').getByRole('link', { name: 'Patients', exact: true }).first().click();
   const warning = page.getByRole('dialog', { name: 'Leave consultation?' });
   await expect(warning).toBeVisible();
   await warning.getByRole('button', { name: 'Keep editing' }).click();
-  await expect(page.getByLabel('Diagnosis', { exact: true })).toHaveValue('Fictional diagnosis');
-  await expect(page.getByLabel('Diagnosis', { exact: true })).toBeFocused();
+  await expect(diagnosis).toHaveValue('Fictional diagnosis');
+  await expect(diagnosis).toBeFocused();
   const names = page.getByLabel('Medicine name', { exact: true });
-  await names.first().fill('Fictional teaching item');
+  await selectSuggestion('Medicine name', 'teaching it', 'Fictional teaching item');
   await page.getByLabel('Meal timing').selectOption('AFTER_FOOD');
   await page.getByLabel('Medicine instructions').press('Enter');
   await expect(names.nth(1)).toBeFocused();
-  await page.getByLabel('Laboratory test').fill('Demo laboratory test');
-  await page.getByLabel('Laboratory test').press('Enter');
+  await selectSuggestion('Laboratory test', 'laboratory', 'Demo laboratory test');
+  await page.getByText('Clinic prescription templates', { exact: true }).click();
+  await page.getByLabel('Search templates').fill('teaching');
+  await page.getByRole('combobox', { name: 'Choose a template', exact: true }).selectOption({ label: 'Fictional teaching template' });
+  await expect(page.getByText('Template preview')).toBeVisible();
+  await page.getByRole('button', { name: 'Add template medicines' }).click();
+  await expect(names.first()).toHaveValue('Fictional teaching item');
+  await expect(names.nth(1)).toHaveValue('Fictional template item');
+  await page.getByRole('button', { name: 'Move medicine 2 up' }).click();
+  await expect(names.first()).toHaveValue('Fictional template item');
+  await page.getByRole('button', { name: 'Remove medicine' }).first().click();
   await page.getByLabel('Follow-up date').fill(new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10));
 
   // Revoke the cookie on the server while leaving the editor open and unsaved.
@@ -82,13 +126,27 @@ test('doctor reviews, approves and retrieves a prescription from history', async
   await expect(names.first()).toHaveValue('Fictional teaching item');
   const unsaved = await page.request.get(`/api/visits/${entry.visit.id}`);
   expect((await unsaved.json()).visit.consultation).toBeNull();
+  const savePath = `**/api/visits/${entry.visit.id}/consultation`;
+  await page.route(savePath, (route) => route.abort(), { times: 1 });
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(names.first()).toHaveValue('Fictional teaching item');
   await page.getByRole('button', { name: 'Save draft' }).click();
   await expect(page.getByText('Draft saved.', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(names.first()).toHaveValue('Fictional teaching item');
   await page.getByRole('button', { name: 'Review prescription' }).click();
   const review = page.getByRole('dialog', { name: 'Review prescription' });
   await expect(review.getByText('After food')).toBeVisible();
   await expect(review.getByText('Tests: Demo laboratory test')).toBeVisible();
   await review.getByRole('button', { name: 'Approve and complete' }).click();
+  await expect(page.getByRole('link', { name: 'Print prescription v1' })).toBeVisible();
+  await page.getByRole('button', { name: 'Correct record' }).click();
+  await diagnosis.fill('Corrected fictional diagnosis');
+  await page.getByLabel('Reason for the correction').fill('Fictional wording correction');
+  await page.getByRole('button', { name: 'Review correction' }).click();
+  await review.getByRole('button', { name: 'Approve correction' }).click();
+  await expect(page.getByRole('link', { name: 'Print prescription v2' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Print prescription v1' })).toBeVisible();
   await page.getByRole('link', { name: 'Full profile' }).click();
   const pdfLink = page.getByRole('link', { name: 'Prescription v1', exact: true });
@@ -109,4 +167,18 @@ test('doctor reviews, approves and retrieves a prescription from history', async
   await cancellation.getByLabel('Cancellation reason').fill('Fictional follow-up cancelled');
   await cancellation.getByRole('button', { name: 'Confirm cancellation' }).click();
   await expect(followUp).toHaveCount(0);
+
+  const second = await page.request.post('/api/patients', {
+    data: { fullName: 'Second Fictional Patient', mobile: '9234567012', sex: 'UNDISCLOSED', ageYears: 27, confirmDuplicate: true },
+  });
+  expect(second.ok()).toBeTruthy();
+  const secondId = (await second.json()).patient.id;
+  expect((await page.request.post('/api/queue', {
+    data: { patientId: secondId, chiefComplaint: 'Second fictional complaint' },
+  })).ok()).toBeTruthy();
+  await page.getByRole('navigation').getByRole('link', { name: 'Today', exact: true }).first().click();
+  await page.getByRole('link', { name: 'Open chart for Second Fictional Patient' }).click();
+  await expect(page.getByRole('heading', { name: 'Second Fictional Patient' })).toBeVisible();
+  await expect(page.getByText('Corrected fictional diagnosis')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Print prescription v1' })).toHaveCount(0);
 });

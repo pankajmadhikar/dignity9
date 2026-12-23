@@ -16,6 +16,7 @@ router.use(requireAuth);
 
 router.get(
   '/dashboard',
+  requireRole('DOCTOR', 'ADMIN', 'RECEPTIONIST'),
   wrap(async (req, res) => {
     const user = authed(req);
     const clinic = await prisma.clinic.findUniqueOrThrow({ where: { id: user.clinicId } });
@@ -81,6 +82,8 @@ router.get(
       active: active ?? null,
       next: waiting[0] ?? null,
       waiting,
+      completed: entries.filter((entry) => entry.status === 'COMPLETED' && entry.visit.doctorId === user.id)
+        .sort((a, b) => (b.completedAt?.getTime() ?? 0) - (a.completedAt?.getTime() ?? 0)).slice(0, 20),
       reportReviews: canViewClinical(user.role) || user.role === 'LAB' ? reportReviews : [],
       followUps,
       alerts,
@@ -94,7 +97,7 @@ router.get(
     const user = authed(req);
     const visit = await ownVisit(user.clinicId, req.params.id);
     const clinical = canViewClinical(user.role);
-    const history = await prisma.visit.findMany({
+    const history = req.query.history === '0' ? [] : await prisma.visit.findMany({
       where: { clinicId: user.clinicId, patientId: visit.patientId, id: { not: visit.id } },
       orderBy: { createdAt: 'desc' },
       take: 20,
@@ -105,7 +108,7 @@ router.get(
         prescriptions: {
           where: { status: 'APPROVED' },
           orderBy: { version: 'desc' },
-          omit: { approvalKey: true, approvalDigest: true },
+          omit: { approvalKey: true, approvalDigest: true, printSnapshot: true },
           include: { items: { orderBy: { sortOrder: 'asc' } } },
         },
       },

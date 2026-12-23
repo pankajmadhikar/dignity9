@@ -39,9 +39,9 @@ export function LabsPage() {
           <ul className="mt-2 space-y-1 text-sm">
             {order.reports.map((report) => (
               <li key={report.id} className="flex flex-wrap items-center justify-between gap-2">
-                <a className="text-teal underline" href={`/api/lab-reports/${report.id}/file`} target="_blank" rel="noreferrer">
-                  {report.fileName}
-                </a>
+                {user?.role === 'RECEPTIONIST' && !report.reviewedAt
+                  ? <span>{report.fileName}</span>
+                  : <a className="text-teal underline" href={`/api/lab-reports/${report.id}/file`} target="_blank" rel="noreferrer">{report.fileName}</a>}
                 <span className="text-xs text-slate-500">{report.laboratory} · {formatWhen(report.reportedAt)} {report.reviewedAt ? '· reviewed' : '· awaiting review'}</span>
                 {user?.role === 'DOCTOR' && !report.reviewedAt && (
                   <div className="w-full space-y-2">

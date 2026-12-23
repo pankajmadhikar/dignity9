@@ -8,7 +8,16 @@ import { logger } from './utils/logger';
 import { attachSockets } from './sockets';
 
 if (env.SENTRY_DSN) {
-  Sentry.init({ dsn: env.SENTRY_DSN, tracesSampleRate: 0 });
+  Sentry.init({
+    dsn: env.SENTRY_DSN,
+    tracesSampleRate: 0,
+    beforeSend(event) {
+      delete event.request;
+      delete event.user;
+      delete event.breadcrumbs;
+      return event;
+    },
+  });
 }
 
 ensureStorage();

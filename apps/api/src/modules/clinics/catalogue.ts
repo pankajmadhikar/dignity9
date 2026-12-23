@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { audit, clientIp, prisma } from '../../lib';
+import { audit, clientIp, HttpError, prisma } from '../../lib';
 import { authed, parse, requireAuth, requireRole, wrap } from '../../middleware/auth';
 import { nullableText, prescriptionItemBody } from '../../utils/schemas';
 
@@ -9,8 +9,15 @@ const kind = z.enum(['SYMPTOM', 'DIAGNOSIS', 'MEDICINE', 'LAB_TEST']);
 
 router.get('/catalogue', requireAuth, requireRole('DOCTOR', 'ADMIN'), wrap(async (req, res) => {
   const user = authed(req);
+  const search = parse(z.object({ kind: kind.optional(), q: z.string().trim().min(2).max(160).optional() }), req.query);
+  if (search.q && !search.kind) throw new HttpError(400, 'Choose a catalogue category to search');
   const entries = await prisma.catalogueEntry.findMany({
-    where: { clinicId: user.clinicId },
+    where: {
+      clinicId: user.clinicId,
+      kind: search.kind,
+      label: search.q ? { contains: search.q.replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' } : undefined,
+    },
+    take: search.kind ? 12 : undefined,
     orderBy: [{ kind: 'asc' }, { label: 'asc' }],
     select: { kind: true, label: true },
   });

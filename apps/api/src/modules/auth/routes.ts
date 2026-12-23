@@ -45,21 +45,20 @@ router.post(
     if (!user || !user.isActive || !valid) throw new HttpError(401, 'Email or password is incorrect');
 
     const token = newSessionToken();
-    await prisma.session.create({
-      data: {
-        userId: user.id,
-        tokenHash: hashToken(token),
-        expiresAt: new Date(Date.now() + SESSION_HOURS * 60 * 60 * 1000),
-      },
-    });
-    await audit(prisma, {
-      clinicId: user.clinicId,
-      userId: user.id,
-      action: 'auth.login',
-      entityType: 'User',
-      entityId: user.id,
-      ip: clientIp(req),
-    });
+    await prisma.$transaction(async (tx) => {
+      const current = await tx.user.findFirst({
+        where: { id: user.id, isActive: true, passwordHash: user.passwordHash },
+        select: { id: true },
+      });
+      if (!current) throw new HttpError(401, 'Email or password is incorrect');
+      await tx.session.create({
+        data: { userId: user.id, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + SESSION_HOURS * 60 * 60 * 1000) },
+      });
+      await audit(tx, {
+        clinicId: user.clinicId, userId: user.id, action: 'auth.login',
+        entityType: 'User', entityId: user.id, ip: clientIp(req),
+      });
+    }, { isolationLevel: 'Serializable' });
     res.cookie(SESSION_COOKIE, token, cookieOptions());
     res.json({ user: toAuthUser(user) });
   }),
@@ -105,16 +104,20 @@ router.post(
     if (!(await checkPassword(body.current, record.passwordHash))) {
       throw new HttpError(400, 'Current password is incorrect');
     }
-    await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(body.next) } });
-    await prisma.session.deleteMany({ where: { userId: user.id } });
-    await audit(prisma, {
-      clinicId: user.clinicId,
-      userId: user.id,
-      action: 'auth.password',
-      entityType: 'User',
-      entityId: user.id,
-      ip: clientIp(req),
-    });
+    if (Buffer.byteLength(body.next) > 72) throw new HttpError(400, 'Choose a password of at most 72 UTF-8 bytes');
+    const passwordHash = await hashPassword(body.next);
+    await prisma.$transaction(async (tx) => {
+      const changed = await tx.user.updateMany({
+        where: { id: user.id, passwordHash: record.passwordHash, isActive: true },
+        data: { passwordHash },
+      });
+      if (!changed.count) throw new HttpError(409, 'The account changed. Sign in and try again.');
+      await tx.session.deleteMany({ where: { userId: user.id } });
+      await audit(tx, {
+        clinicId: user.clinicId, userId: user.id, action: 'auth.password',
+        entityType: 'User', entityId: user.id, ip: clientIp(req),
+      });
+    }, { isolationLevel: 'Serializable' });
     res.clearCookie(SESSION_COOKIE, { path: '/' });
     res.status(204).end();
   }),

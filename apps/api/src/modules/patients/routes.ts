@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import type { Prisma, Role, Sex } from '@prisma/client';
 import { ageFromDob, dateFromYmd, normalizeMobile } from '../../utils/domain';
 import { audit, clientIp, HttpError, nextPatientCode, prisma, safeDownloadName } from '../../lib';
@@ -75,17 +76,19 @@ router.get(
   '/',
   wrap(async (req, res) => {
     const user = authed(req);
-    const q = String(req.query.q ?? '').trim();
+    const q = parse(z.string().trim().max(120).optional(), req.query.q) ?? '';
     const mobile = normalizeMobile(q);
     const digits = q.replace(/\D/g, '');
+    const phoneLookup = mobile && /^\+?[\d ()-]+$/.test(q);
+    const literal = q.replace(/[\\%_]/g, '\\$&');
     const patients = await prisma.patient.findMany({
       where: {
         clinicId: user.clinicId,
-        ...(q
+        ...(phoneLookup ? { mobile } : q
           ? {
               OR: [
-                { fullName: { contains: q, mode: 'insensitive' } },
-                { patientCode: { contains: q.toUpperCase(), mode: 'insensitive' } },
+                { fullName: { contains: literal, mode: 'insensitive' } },
+                { patientCode: { contains: literal.toUpperCase(), mode: 'insensitive' } },
                 ...(mobile ? [{ mobile }] : []),
                 ...(digits.length >= 3 && !mobile ? [{ mobile: { contains: digits } }] : []),
               ],
@@ -173,18 +176,24 @@ router.get(
   '/:id',
   wrap(async (req, res) => {
     const user = authed(req);
+    const after = parse(z.string().min(1).max(80).optional(), req.query.visitAfter);
     const patient = await prisma.patient.findFirst({
       where: { id: req.params.id, clinicId: user.clinicId },
       select: patientSelect,
     });
     if (!patient) throw new HttpError(404, 'Patient not found');
+    if (after && !await prisma.visit.findFirst({
+      where: { id: after, patientId: patient.id, clinicId: user.clinicId },
+      select: { id: true },
+    })) throw new HttpError(400, 'This history cursor is not valid for this patient');
 
     const clinical = canViewClinical(user.role);
     const [visits, documents, labOrders, followUps, alerts] = await Promise.all([
       prisma.visit.findMany({
         where: { patientId: patient.id, clinicId: user.clinicId },
-        orderBy: { createdAt: 'desc' },
-        take: 50,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: 51,
+        ...(after ? { cursor: { id: after }, skip: 1 } : {}),
         include: {
           doctor: { select: { id: true, name: true } },
           queue: { select: { status: true, tokenNumber: true, priority: true } },
@@ -242,7 +251,8 @@ router.get(
     res.json({
       access: clinical ? 'clinical' : user.role === 'LAB' ? 'laboratory' : 'operational',
       patient: presentPatient(patient, user.role),
-      visits: visits.map((visit) => ({
+      nextVisitAfter: visits.length > 50 ? visits[49].id : null,
+      visits: visits.slice(0, 50).map((visit) => ({
         id: visit.id,
         createdAt: visit.createdAt,
         completedAt: visit.completedAt,

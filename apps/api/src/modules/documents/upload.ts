@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import multer from 'multer';
+import { Prisma } from '@prisma/client';
 import { deleteStoredFile, writeStoredFile } from '../../integrations/storage';
 import { HttpError } from '../../utils/errors';
 import { logger } from '../../utils/logger';
@@ -31,7 +32,14 @@ export async function storeUpload<T>(file: Express.Multer.File, saveRecord: (sto
   try {
     return await saveRecord(storageKey);
   } catch (error) {
-    await deleteStoredFile(storageKey).catch((cleanupError) => logger.error({ err: cleanupError, storageKey }, 'Could not remove an unlinked upload'));
+    const rejected = error instanceof HttpError || (error instanceof Prisma.PrismaClientKnownRequestError
+      && ['P2002', 'P2003', 'P2025', 'P2034'].includes(error.code));
+    if (rejected) {
+      await deleteStoredFile(storageKey).catch(() => logger.error({ storageKey }, 'Could not remove an unlinked upload'));
+    } else {
+      // A lost database response may hide a successful commit. Keep the private object for reconciliation.
+      logger.warn({ storageKey }, 'Retained upload after an uncertain metadata write');
+    }
     throw error;
   }
 }

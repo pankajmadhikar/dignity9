@@ -5,7 +5,7 @@ import { authed, parse, requireAuth, requireRole, wrap } from '../../middleware/
 import { consultationBody } from '../../utils/schemas';
 import { sendStoredFile } from '../patients/routes';
 import { storeUpload, upload } from '../documents/upload';
-import { assertDoctorOwns, ownVisit } from '../consultations/shared';
+import { assertDoctorOwns } from '../consultations/shared';
 import { hashBytes } from '../../integrations/storage';
 
 const router = Router();
@@ -22,7 +22,10 @@ router.get(
       take: 50,
       include: {
         patient: { select: { id: true, fullName: true, patientCode: true, sex: true, ageYears: true, dateOfBirth: true } },
-        reports: { include: { uploadedBy: { select: { name: true } } } },
+        reports: {
+          omit: { storageKey: true, contentHash: true, reviewNote: user.role === 'RECEPTIONIST', notes: user.role === 'RECEPTIONIST' },
+          include: { uploadedBy: { select: { name: true } } },
+        },
         doctor: { select: { id: true, name: true } },
       },
     });
@@ -36,36 +39,36 @@ router.post(
   wrap(async (req, res) => {
     const user = authed(req);
     const body = parse(consultationBody.pick({ labTests: true }), req.body);
-    const visit = await ownVisit(user.clinicId, req.params.id);
-    if (!visit.doctorId) throw new HttpError(409, 'Start the consultation before ordering tests');
-    assertDoctorOwns(user.id, visit.doctorId);
-    if (!body.labTests?.length) throw new HttpError(400, 'Enter at least one test');
-    const existing = new Set(visit.labOrders.map((order) => order.testName.toLowerCase()));
-    const created = [];
-    for (const testName of body.labTests) {
-      if (existing.has(testName.toLowerCase())) continue;
-      created.push(
-        await prisma.labOrder.create({
-          data: {
-            clinicId: user.clinicId,
-            patientId: visit.patientId,
-            visitId: visit.id,
-            doctorId: user.id,
-            testName,
-          },
-        }),
-      );
-      existing.add(testName.toLowerCase());
-    }
-    await audit(prisma, {
-      clinicId: user.clinicId,
-      userId: user.id,
-      action: 'lab.order',
-      entityType: 'Visit',
-      entityId: visit.id,
-      metadata: { tests: body.labTests },
-      ip: clientIp(req),
-    });
+    const tests = body.labTests;
+    if (!tests?.length) throw new HttpError(400, 'Enter at least one test');
+    const created = await prisma.$transaction(async (tx) => {
+      const visit = await tx.visit.findFirst({
+        where: { id: req.params.id, clinicId: user.clinicId },
+        select: { id: true, patientId: true, doctorId: true, labOrders: { select: { testName: true } } },
+      });
+      if (!visit) throw new HttpError(404, 'Visit not found');
+      if (!visit.doctorId) throw new HttpError(409, 'Start the consultation before ordering tests');
+      assertDoctorOwns(user.id, visit.doctorId);
+      const existing = new Set(visit.labOrders.map((order) => order.testName.toLowerCase()));
+      const additions = [];
+      for (const testName of tests) {
+        if (existing.has(testName.toLowerCase())) continue;
+        additions.push({ clinicId: user.clinicId, patientId: visit.patientId, visitId: visit.id, doctorId: user.id, testName });
+        existing.add(testName.toLowerCase());
+      }
+      if (!additions.length) return [];
+      const orders = await tx.labOrder.createManyAndReturn({ data: additions });
+      await audit(tx, {
+        clinicId: user.clinicId,
+        userId: user.id,
+        action: 'lab.order',
+        entityType: 'Visit',
+        entityId: visit.id,
+        metadata: { count: orders.length },
+        ip: clientIp(req),
+      });
+      return orders;
+    }, { isolationLevel: 'Serializable' });
     res.status(201).json({ orders: created });
   }),
 );
@@ -125,7 +128,11 @@ router.get(
   wrap(async (req, res) => {
     const user = authed(req);
     const report = await prisma.labReport.findFirst({
-      where: { id: req.params.id, clinicId: user.clinicId },
+      where: {
+        id: req.params.id,
+        clinicId: user.clinicId,
+        ...(user.role === 'RECEPTIONIST' ? { reviewedAt: { not: null } } : {}),
+      },
     });
     if (!report) throw new HttpError(404, 'Report not found');
     await audit(prisma, {

@@ -51,4 +51,4 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-API tests check duplicate-patient warnings, receptionist access, one active consultation per doctor, and laboratory reports staying on the ordered patient. The web test checks patient-form validation. Playwright signs in as reception and as the doctor against the running app.
+The API suite applies migrations and clears fixtures only in a loopback database whose name ends in `_test`. Use a disposable database. The suite checks patient isolation, clinical permissions, record constraints and reminder recovery. Playwright exercises intake, consultation, PDF retrieval and follow-up cancellation against demo data.

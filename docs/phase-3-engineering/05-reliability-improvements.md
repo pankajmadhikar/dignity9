@@ -1,0 +1,12 @@
+# 05 — Reliability improvements
+
+| Failure mode | Change or preserved behavior | Verification |
+|---|---|---|
+| Redis unavailable around approval | Durable PostgreSQL dispatch, stable BullMQ job ID, approval request replay protection and worker-owned retry were already implemented in the first Phase 3 pass. This phase preserves them. | First pass observed 24 ms approval with unavailable Redis and one worker outcome after recovery; current integration suite retested approval replay and dispatcher retry. |
+| Stale reminder or cancelled follow-up | Task version and status guards prevent processing an old occurrence; cancelled tasks do not reopen on unrelated consultation correction. | Current tests cover reschedule, cancellation, stale job rejection and one recorded occurrence. |
+| Simultaneous queue or consultation updates | Existing serializable transactions and expected revision checks were preserved. Standalone lab insert + audit are now atomic. | Two same-patient check-ins produced 201/409; two same-revision drafts produced 200/409 and one stored consultation. |
+| Ambiguous upload metadata write | Previously any exception triggered private object deletion. Known transaction rejections still clean up; ambiguous errors retain the object under its generated key for later comparison with metadata. | Local duplicate rejection and upload/retrieval passed. S3 outage, process loss during commit and automated orphan reconciliation were not verified. |
+| Expired sessions or interrupted editing | Existing in-tab re-auth preserves edits without automatic write replay; new transactional session/password operations avoid partially recorded session changes. | Chrome passed in-place re-auth and explicit subsequent save. In-tab protection does not recover a closed tab. |
+| DB unavailable | `/api/ready` remains DB-aware and `/api/health` remains liveness-only. Structured application errors omit raw diagnostic data. | Healthy readiness `200`; Phase 2 observed read failure then successful reconnect. Current pass did not inject DB failure during a clinical write. |
+
+No automatic retries were added for clinical writes. Files: [dispatcher](../../apps/api/src/jobs/reminder-dispatch.ts), [consultation save](../../apps/api/src/modules/consultations/routes.ts), [lab transactions](../../apps/api/src/modules/laboratory/routes.ts), [upload](../../apps/api/src/modules/documents/upload.ts), [readiness](../../apps/api/src/app.ts), [browser checks](../../e2e/clinic.spec.ts).

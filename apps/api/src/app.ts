@@ -33,12 +33,17 @@ export function createApp() {
     next();
   });
   app.use(cors({ origin: [env.WEB_ORIGIN], credentials: true }));
-  app.use(express.json({ limit: '1mb' }));
-  app.use(cookieParser());
-  app.use('/api', (_req, res, next) => {
+  app.use('/api', (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
+    const origin = req.get('Origin');
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && origin && origin !== env.WEB_ORIGIN) {
+      res.status(403).json({ error: 'This request did not come from the clinic application' });
+      return;
+    }
     next();
   });
+  app.use(express.json({ limit: '1mb' }));
+  app.use(cookieParser());
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -81,6 +86,10 @@ export function createApp() {
       res.status(409).json({ error: 'Another staff member updated this record. Refresh and try again.' });
       return;
     }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+      res.status(409).json({ error: 'The related record is no longer valid for this change' });
+      return;
+    }
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
       res.status(404).json({ error: 'This record is no longer available in the requested state' });
       return;
@@ -94,8 +103,18 @@ export function createApp() {
       res.status(400).json({ error: error.message });
       return;
     }
-    if (env.SENTRY_DSN) Sentry.captureException(error);
-    logger.error({ err: error }, 'Request failed');
+    if (error && typeof error === 'object' && 'type' in error) {
+      if (error.type === 'entity.parse.failed' || error.type === 'entity.too.large') {
+        const tooLarge = error.type === 'entity.too.large';
+        res.status(tooLarge ? 413 : 400).json({ error: tooLarge ? 'Request body is too large' : 'Request body is not valid JSON' });
+        return;
+      }
+    }
+    const errorType = error instanceof Error ? error.name : 'UnknownError';
+    const code = error instanceof Prisma.PrismaClientKnownRequestError ? error.code : undefined;
+    // Raw Prisma/provider errors and request URLs can contain clinical data or share tokens.
+    if (env.SENTRY_DSN) Sentry.captureMessage('Dignity API request failed', { level: 'error', tags: { errorType, code } });
+    logger.error({ errorType, code }, 'Request failed');
     res.status(500).json({ error: 'Something went wrong' });
   });
 

@@ -13,6 +13,7 @@ const cursor = z.string().trim().min(1).max(80).optional();
 
 router.get(
   '/tasks',
+  requireRole('DOCTOR', 'ADMIN', 'RECEPTIONIST'),
   wrap(async (req, res) => {
     const user = authed(req);
     const { followUpAfter, reportAfter } = parse(z.object({

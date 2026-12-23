@@ -6,6 +6,7 @@ import { readStoredFile } from '../../integrations/storage';
 import { safeDownloadName } from '../../lib';
 import { getPrescription, writePrescriptionPdf } from '../prescriptions/routes';
 import { env } from '../../config/env';
+import { perMinuteLimit } from '../../utils/rate-limit';
 
 const staff = Router();
 staff.use(requireAuth);
@@ -90,18 +91,11 @@ staff.post(
   }),
 );
 
-const hits = new Map<string, { count: number; reset: number }>();
+const portalLimit = perMinuteLimit(30, 'Too many portal requests. Wait a minute and try again.');
 
 function limitPortal(ip: string) {
   if (env.NODE_ENV === 'test') return;
-  const now = Date.now();
-  const current = hits.get(ip);
-  if (!current || current.reset < now) {
-    hits.set(ip, { count: 1, reset: now + 60_000 });
-    return;
-  }
-  current.count += 1;
-  if (current.count > 30) throw new HttpError(429, 'Too many portal requests. Wait a minute and try again.');
+  portalLimit(ip);
 }
 
 async function openLink(token: string) {
@@ -109,8 +103,13 @@ async function openLink(token: string) {
     where: { tokenHash: hashToken(token) },
     include: { patient: true, clinic: true },
   });
-  if (!link || link.revokedAt || link.expiresAt.getTime() < Date.now()) throw new HttpError(404, 'This link is not available');
-  await prisma.shareLink.update({ where: { id: link.id }, data: { lastAccessAt: new Date() } });
+  const now = new Date();
+  if (!link || link.revokedAt || link.expiresAt <= now) throw new HttpError(404, 'This link is not available');
+  const accessed = await prisma.shareLink.updateMany({
+    where: { id: link.id, revokedAt: null, expiresAt: { gt: now } },
+    data: { lastAccessAt: now },
+  });
+  if (!accessed.count) throw new HttpError(404, 'This link is not available');
   return link;
 }
 

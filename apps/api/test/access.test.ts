@@ -32,6 +32,9 @@ async function fixture() {
   const lab = await prisma.user.create({
     data: { clinicId: clinic.id, email: 'lab@test.clinic', name: 'Lab', role: 'LAB', passwordHash },
   });
+  await prisma.user.create({
+    data: { clinicId: clinic.id, email: 'admin@test.clinic', name: 'Admin', role: 'ADMIN', passwordHash },
+  });
   const outsider = await prisma.user.create({
     data: { clinicId: other.id, email: 'outsider@test.clinic', name: 'Outsider', role: 'DOCTOR', passwordHash },
   });
@@ -167,6 +170,25 @@ describe('clinic access boundaries', () => {
       .field('laboratory', 'City Lab');
     expect(uploaded.status).toBe(201);
     expect(uploaded.body.report.patientId).toBe(patientA.body.patient.id);
+    const reportId = uploaded.body.report.id;
+    const admin = await login('admin@test.clinic');
+    await desk.get(`/api/lab-reports/${reportId}/file`).expect(404);
+    await lab.get(`/api/lab-reports/${reportId}/file`).expect(200);
+    await doctor.get(`/api/lab-reports/${reportId}/file`).expect(200);
+    await admin.get(`/api/lab-reports/${reportId}/file`).expect(200);
+    await lab.get('/api/tasks').expect(403);
+    await lab.get('/api/dashboard').expect(403);
+    await expect(prisma.labReport.update({
+      where: { id: reportId }, data: { patientId: patientB.body.patient.id },
+    })).rejects.toMatchObject({ code: 'P2003' });
+    // The SQL migration also rejects an ordered report with no visit.
+    await expect(prisma.labReport.update({
+      where: { id: reportId }, data: { visitId: null },
+    })).rejects.toThrow();
+    const issued = finalized.body.prescriptions[0];
+    await expect(prisma.prescription.create({
+      data: { visitId, doctorId: issued.doctorId, version: issued.version },
+    })).rejects.toMatchObject({ code: 'P2002' });
 
     const again = await lab
       .post(`/api/lab-orders/${orderId}/report`)
@@ -182,6 +204,56 @@ describe('clinic access boundaries', () => {
     expect(crossed.status).toBe(404);
     const crossedFile = await outsider.get(`/api/lab-reports/${uploaded.body.report.id}/file`);
     expect(crossedFile.status).toBe(404);
+    await doctor.post(`/api/lab-reports/${reportId}/review`).send({}).expect(200);
+    await desk.get(`/api/lab-reports/${reportId}/file`).expect(200);
+  });
+
+  it('rejects foreign browser mutations and malformed JSON before doing a write', async () => {
+    const desk = await login('reception@test.clinic');
+    await desk.post('/api/patients').set('Origin', 'https://unrelated.invalid').send({}).expect(403);
+    await desk.post('/api/patients').set('Content-Type', 'application/json').send('{"invalid"').expect(400);
+    await desk.get('/api/ready').expect(200);
+    expect(await prisma.patient.count()).toBe(0);
+  });
+
+  it('accepts only one of two concurrent check-ins and two draft writes', async () => {
+    const firstDesk = await login('reception@test.clinic');
+    const secondDesk = await login('reception@test.clinic');
+    const doctor = await login('doctor@test.clinic');
+    const patient = await firstDesk.post('/api/patients').send({
+      fullName: 'Fictional Concurrent Patient', sex: 'UNDISCLOSED', mobile: '9234567021', ageYears: 30,
+    }).expect(201);
+    const intake = { patientId: patient.body.patient.id, chiefComplaint: 'Fictional check-in race' };
+    const queue = await Promise.all([firstDesk, secondDesk].map((desk) => desk.post('/api/queue').send(intake)));
+    expect(queue.map((response) => response.status).sort()).toEqual([201, 409]);
+    const entry = queue.find((response) => response.status === 201)!.body.entry;
+    await doctor.post(`/api/queue/${entry.id}/start`).expect(200);
+    const drafts = await Promise.all(['First fictional note', 'Second fictional note'].map((clinicalNotes) =>
+      doctor.put(`/api/visits/${entry.visit.id}/consultation`).send({ clinicalNotes, expectedUpdatedAt: null }),
+    ));
+    expect(drafts.map((response) => response.status).sort()).toEqual([200, 409]);
+    expect(await prisma.consultation.count({ where: { visitId: entry.visit.id } })).toBe(1);
+  });
+
+  it('pages older visits only inside the requested patient chart', async () => {
+    const desk = await login('reception@test.clinic');
+    const clinic = await prisma.clinic.findFirstOrThrow({ where: { name: 'Test Clinic' } });
+    const patient = await prisma.patient.create({
+      data: { clinicId: clinic.id, patientCode: 'HISTORY-1', fullName: 'Fictional History', sex: 'UNDISCLOSED', mobile: '9234567018' },
+    });
+    const other = await prisma.patient.create({
+      data: { clinicId: clinic.id, patientCode: 'HISTORY-2', fullName: 'Fictional Other History', sex: 'UNDISCLOSED', mobile: '9234567019' },
+    });
+    await prisma.visit.createMany({ data: Array.from({ length: 52 }, (_, index) => ({
+      id: `history-${String(index).padStart(2, '0')}`, clinicId: clinic.id, patientId: patient.id,
+      visitType: 'WALK_IN', createdAt: new Date('2026-01-01'),
+    })) });
+    const fresh = (await desk.get(`/api/patients/${patient.id}`).expect(200)).body;
+    expect(fresh.visits).toHaveLength(50);
+    const older = (await desk.get(`/api/patients/${patient.id}`).query({ visitAfter: fresh.nextVisitAfter }).expect(200)).body;
+    expect(older.visits.map(({ id }: { id: string }) => id)).toEqual(['history-01', 'history-00']);
+    await desk.get(`/api/patients/${other.id}`).query({ visitAfter: fresh.nextVisitAfter }).expect(400);
+    expect((await desk.get('/api/patients').query({ q: '+91 92345 67018' }).expect(200)).body.patients[0].id).toBe(patient.id);
   });
 
   it('preserves a consultation draft and shares only reviewed reports present when a link was issued', async () => {

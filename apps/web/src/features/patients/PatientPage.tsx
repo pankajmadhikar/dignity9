@@ -24,13 +24,25 @@ type Chart = {
   labOrders: LabOrder[];
   followUps: FollowUp[];
   alerts: ClinicalAlert[];
+  nextVisitAfter: string | null;
 };
 
 export function PatientPage() {
   const { id = '' } = useParams();
+  return <PatientChart key={id} id={id} />;
+}
+
+function PatientChart({ id }: { id: string }) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const [pages, setPages] = useState<string[]>([]);
+  const visitAfter = pages.at(-1);
   const chartQuery = useQuery({ queryKey: ['patient', id], queryFn: () => api<Chart>(`/api/patients/${id}`) });
+  const historyQuery = useQuery({
+    queryKey: ['patient', id, 'visits', visitAfter],
+    queryFn: () => api<Chart>(`/api/patients/${id}?visitAfter=${encodeURIComponent(visitAfter ?? '')}`),
+    enabled: Boolean(visitAfter),
+  });
   const [editing, setEditing] = useState(false);
   const [link, setLink] = useState<{ id: string; url: string } | null>(null);
   const [shareError, setShareError] = useState('');
@@ -46,6 +58,7 @@ export function PatientPage() {
   if (chartQuery.isError) return <Banner>{chartQuery.error.message}</Banner>;
   if (!chart) return <p className="text-sm text-slate-500">Loading the chart…</p>;
   const { patient } = chart;
+  const history = visitAfter ? historyQuery.data : chart;
 
   return (
     <div className="mx-auto grid max-w-5xl grid-cols-1 gap-5 lg:grid-cols-[320px_minmax(0,1fr)]">
@@ -153,7 +166,7 @@ export function PatientPage() {
         <Card className="p-5">
           <h3 className="font-serif text-2xl">Visits</h3>
           <ul className="mt-3 divide-y divide-line">
-            {chart.visits.map((visit) => (
+            {history?.visits.map((visit) => (
               <li key={visit.id} className="py-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -176,8 +189,18 @@ export function PatientPage() {
                 </div>
               </li>
             ))}
-            {chart.visits.length === 0 && <li className="py-3 text-sm text-slate-500">No visits yet.</li>}
+            {history?.visits.length === 0 && <li className="py-3 text-sm text-slate-500">No visits to show.</li>}
           </ul>
+          {visitAfter && historyQuery.isPending && <p role="status" className="text-sm">Loading earlier visits…</p>}
+          {visitAfter && historyQuery.isError && <Banner>{historyQuery.error.message}</Banner>}
+          {(pages.length > 0 || history?.nextVisitAfter) && (
+            <nav aria-label="Visit history pages" className="mt-3 flex flex-wrap gap-2">
+              <Button variant="secondary" disabled={!pages.length} onClick={() => setPages(pages.slice(0, -1))}>Newer visits</Button>
+              <Button variant="secondary" disabled={!history?.nextVisitAfter} onClick={() => {
+                if (history?.nextVisitAfter) setPages([...pages, history.nextVisitAfter]);
+              }}>Older visits</Button>
+            </nav>
+          )}
         </Card>
         {canEdit && <Card className="p-5">
           <h3 className="font-serif text-2xl">Follow-up history</h3>
@@ -201,9 +224,11 @@ export function PatientPage() {
                   <Badge value={order.status}>{statusLabel(order.status)}</Badge>
                 </div>
                 {order.reports.map((report) => (
-                  <a key={report.id} className="mt-1 block text-sm text-teal underline" href={`/api/lab-reports/${report.id}/file`} target="_blank" rel="noreferrer">
-                    {report.fileName} · {formatWhen(report.reportedAt)}
-                  </a>
+                  user?.role === 'RECEPTIONIST' && !report.reviewedAt
+                    ? <span key={report.id} className="mt-1 block text-sm">{report.fileName} · Awaiting review</span>
+                    : <a key={report.id} className="mt-1 block text-sm text-teal underline" href={`/api/lab-reports/${report.id}/file`} target="_blank" rel="noreferrer">
+                      {report.fileName} · {formatWhen(report.reportedAt)}
+                    </a>
                 ))}
               </li>
             ))}

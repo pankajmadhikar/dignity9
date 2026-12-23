@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import { Prisma, PrismaClient, type Role } from '@prisma/client';
 import { alertMessage, evaluateAlerts, type VitalReading } from './utils/domain';
 import { HttpError } from './utils/errors';
+import { perMinuteLimit } from './utils/rate-limit';
 
 export const prisma = new PrismaClient();
 
@@ -164,16 +165,9 @@ export function safeDownloadName(name: string) {
   return name.replace(/[^\w.\- ()]/g, '_').slice(0, 120) || 'document';
 }
 
-const loginHits = new Map<string, { count: number; reset: number }>();
+const limitLogin = perMinuteLimit(10, 'Too many sign-in attempts. Wait a minute and try again.');
 
 export function assertLoginAllowed(key: string) {
   if (process.env.NODE_ENV === 'test') return;
-  const now = Date.now();
-  const current = loginHits.get(key);
-  if (!current || current.reset < now) {
-    loginHits.set(key, { count: 1, reset: now + 60_000 });
-    return;
-  }
-  current.count += 1;
-  if (current.count > 10) throw new HttpError(429, 'Too many sign-in attempts. Wait a minute and try again.');
+  limitLogin(key);
 }

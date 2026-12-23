@@ -19,6 +19,11 @@ const schema = z.object({
   SMS_API_URL: z.string().optional(),
   SMS_API_KEY: z.string().optional(),
   SENTRY_DSN: z.string().optional(),
+}).superRefine((value, context) => {
+  if (value.STORAGE_DRIVER !== 's3') return;
+  for (const key of ['S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'] as const) {
+    if (!value[key]?.trim()) context.addIssue({ code: 'custom', path: [key], message: 'Required when STORAGE_DRIVER is s3' });
+  }
 });
 
 export const env = schema.parse({

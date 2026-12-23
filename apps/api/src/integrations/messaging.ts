@@ -46,10 +46,10 @@ async function sendWhatsApp(to: string, body: string): Promise<Delivery> {
       ...template,
     }),
   });
-  const payload = (await response.json().catch(() => null)) as { messages?: Array<{ id?: string }>; error?: { message?: string } } | null;
   if (!response.ok) {
-    return { status: 'FAILED', error: payload?.error?.message || `WhatsApp returned ${response.status}` };
+    return { status: 'FAILED', error: `WhatsApp returned ${response.status}` };
   }
+  const payload = (await response.json().catch(() => null)) as { messages?: Array<{ id?: string }> } | null;
   return { status: 'SENT', providerRef: payload?.messages?.[0]?.id };
 }
 
@@ -66,9 +66,9 @@ async function sendSms(to: string, body: string): Promise<Delivery> {
     },
     body: JSON.stringify({ to, message: body }),
   });
-  const payload = (await response.json().catch(() => null)) as { id?: string; message?: string } | null;
   if (!response.ok) {
-    return { status: 'FAILED', error: payload?.message || `SMS provider returned ${response.status}` };
+    return { status: 'FAILED', error: `SMS provider returned ${response.status}` };
   }
+  const payload = (await response.json().catch(() => null)) as { id?: string } | null;
   return { status: 'SENT', providerRef: payload?.id };
 }

@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useBlocker, useParams } from 'react-router-dom';
 import { api, ApiError } from '@/services/api';
 import { useAuth } from '@/features/auth/auth-context';
-import { formatWhen, patientLine, todayYmd, vitalSummary, ymd } from '@/lib/format';
+import { formatDay, formatMobile, formatWhen, patientLine, todayYmd, vitalSummary, ymd } from '@/lib/format';
 import type { ClinicalAlert, Consultation, LabOrder, Patient, Prescription, RxItem, Vital } from '@/types';
 import { Badge, Banner, Button, Card, Field, Modal, Select, TextArea, TextInput } from '@/components/ui';
-import { useCatalogue, type Catalogue } from '@/features/analytics/CatalogueEditor';
 import { PrescriptionTemplates } from './PrescriptionTemplates';
+import { CatalogueInput } from './CatalogueInput';
+import { ConsultationHistory } from './ConsultationHistory';
 
 type VisitPayload = {
   access: 'clinical' | 'operational' | 'laboratory';
@@ -24,16 +25,6 @@ type VisitPayload = {
     labOrders: LabOrder[];
     alerts: ClinicalAlert[];
   };
-  history: Array<{
-    id: string;
-    createdAt: string;
-    chiefComplaint: string | null;
-    diagnosis: string | null;
-    treatmentPlan: string | null;
-    doctor: { name: string } | null;
-    vitals: Vital | null;
-    prescriptions: Prescription[];
-  }>;
 };
 
 type SavedVisit = Pick<VisitPayload['visit'], 'chiefComplaint' | 'consultation' | 'followUp' | 'prescriptions' | 'labOrders' | 'queue'> & {
@@ -70,7 +61,8 @@ const vitalFields = [
 
 function VisitConsultation({ id }: { id: string }) {
   const { user, refresh } = useAuth();
-  const catalogue = useCatalogue(user?.role === 'DOCTOR' || user?.role === 'ADMIN');
+  const visitPath = `/api/visits/${id}?history=0`;
+  const complaintInput = useRef<HTMLInputElement>(null);
   const medicineInputs = useRef<Array<HTMLInputElement | null>>([]);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
@@ -86,6 +78,7 @@ function VisitConsultation({ id }: { id: string }) {
   const [complaint, setComplaint] = useState('');
   const [symptoms, setSymptoms] = useState('');
   const [symptomChoice, setSymptomChoice] = useState('');
+  const [choiceDuration, setChoiceDuration] = useState('');
   const [symptomDuration, setSymptomDuration] = useState('');
   const [examination, setExamination] = useState('');
   const [diagnosis, setDiagnosis] = useState('');
@@ -99,6 +92,8 @@ function VisitConsultation({ id }: { id: string }) {
   const [testName, setTestName] = useState('');
   const [reviewing, setReviewing] = useState(false);
   const [vitalsOpen, setVitalsOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const historyButton = useRef<HTMLButtonElement>(null);
   const [dirty, setDirty] = useState(false);
   const [signInRequired, setSignInRequired] = useState(false);
   const [signInError, setSignInError] = useState('');
@@ -120,7 +115,7 @@ function VisitConsultation({ id }: { id: string }) {
     const request = new AbortController();
     async function load() {
       try {
-        const payload = await api<VisitPayload>(`/api/visits/${id}`, { signal: request.signal });
+        const payload = await api<VisitPayload>(visitPath, { signal: request.signal });
         if (!request.signal.aborted) apply(payload);
       } catch (err) {
         if (!request.signal.aborted) setError(err instanceof Error ? err.message : 'Could not open the visit');
@@ -128,7 +123,7 @@ function VisitConsultation({ id }: { id: string }) {
     }
     void load();
     return () => request.abort();
-  }, [id]);
+  }, [visitPath]);
 
   useEffect(() => {
     if (reviewing) reviewHeading.current?.focus();
@@ -191,6 +186,7 @@ function VisitConsultation({ id }: { id: string }) {
 
   async function save(finalize: boolean) {
     if (!data || busy) return;
+    if (!validatePendingFields()) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -231,7 +227,8 @@ function VisitConsultation({ id }: { id: string }) {
     setError('');
     try {
       await api(`/api/queue/${queueId}/start`, { method: 'POST' });
-      apply(await api<VisitPayload>(`/api/visits/${id}`));
+      apply(await api<VisitPayload>(visitPath));
+      requestAnimationFrame(() => complaintInput.current?.focus());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not start the consultation');
     } finally {
@@ -245,33 +242,55 @@ function VisitConsultation({ id }: { id: string }) {
     requestAnimationFrame(() => medicineInputs.current[index]?.focus());
   }
 
-  function suggestions(kind: Catalogue['entries'][number]['kind']) {
-    return catalogue.data?.entries.filter((entry) => entry.kind === kind) ?? [];
+  function addSymptom(value: string) {
+    const name = value.trim();
+    if (!name) return;
+    const entry = choiceDuration.trim() ? `${name} — ${choiceDuration.trim()}` : name;
+    const updated = [symptoms.trimEnd(), entry].filter(Boolean).join('\n');
+    if (updated.length > 4000) {
+      setError('Symptoms exceed the maximum length of 4,000 characters.');
+      return;
+    }
+    setSymptoms(updated);
+    setSymptomChoice('');
+    setChoiceDuration('');
+    setDirty(true);
   }
 
-  function addTest() {
-    const name = testName.trim();
-    if (name.length < 2 || labTests.length >= 20 || labTests.some((test) => test.toLowerCase() === name.toLowerCase())) return;
+  function addTest(value: string) {
+    const name = value.trim();
+    if (name.length < 2 || labTests.length >= 20) return;
+    const tests = [...labTests, ...(data?.visit.labOrders.map((order) => order.testName) ?? [])];
+    if (tests.some((test) => test.toLowerCase() === name.toLowerCase())) {
+      setError('That test is already listed for this visit.');
+      return;
+    }
     setLabTests([...labTests, name]);
     setDirty(true);
     setTestName('');
     addTestInput.current?.focus();
   }
 
-  function openReview() {
+  function validatePendingFields() {
     setError('');
     if (items.some(({ medicineName, ...item }) => !medicineName.trim() && Object.values(item).some((value) => value?.trim()))) {
       setError('Enter a medicine name for each completed row, or remove the unfinished row.');
-      return;
+      return false;
     }
     if (testName.trim()) {
-      setError('Add the test to the list, or clear the test field before reviewing.');
-      return;
+      setError('Add the test to the list, or clear the test field before saving.');
+      addTestInput.current?.focus();
+      return false;
     }
-    if (symptomChoice.trim()) {
-      setError('Add the symptom to the chart, or clear the suggestion field before reviewing.');
-      return;
+    if (symptomChoice.trim() || choiceDuration.trim()) {
+      setError('Add the symptom to the chart, or clear its search and duration fields before saving.');
+      return false;
     }
+    return true;
+  }
+
+  function openReview() {
+    if (!validatePendingFields()) return;
     setReviewing(true);
   }
 

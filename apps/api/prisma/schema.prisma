@@ -216,6 +216,7 @@ model Patient {
   shareLinks    ShareLink[]
 
   @@unique([clinicId, patientCode])
+  @@unique([id, clinicId])
   @@index([clinicId, mobile])
   @@index([clinicId, fullName])
 }
@@ -232,7 +233,7 @@ model Visit {
   completedAt    DateTime?
 
   clinic        Clinic          @relation(fields: [clinicId], references: [id])
-  patient       Patient         @relation(fields: [patientId], references: [id])
+  patient       Patient         @relation(fields: [patientId, clinicId], references: [id, clinicId])
   doctor        User?           @relation("VisitDoctor", fields: [doctorId], references: [id])
   vitals        Vital[]
   queue         QueueEntry?
@@ -247,6 +248,7 @@ model Visit {
   @@index([clinicId, createdAt])
   @@index([patientId, createdAt])
   @@index([doctorId])
+  @@unique([id, clinicId, patientId])
 }
 
 model Vital {
@@ -341,7 +343,7 @@ model Prescription {
   doctor User               @relation("PrescriptionDoctor", fields: [doctorId], references: [id])
   items  PrescriptionItem[]
 
-  @@index([visitId, version])
+  @@unique([visitId, version])
   @@unique([visitId, approvalKey])
 }
 
@@ -379,12 +381,13 @@ model LabOrder {
 
   clinic  Clinic      @relation(fields: [clinicId], references: [id])
   patient Patient     @relation(fields: [patientId], references: [id])
-  visit   Visit       @relation(fields: [visitId], references: [id])
+  visit   Visit       @relation(fields: [visitId, clinicId, patientId], references: [id, clinicId, patientId])
   doctor  User        @relation("LabOrderDoctor", fields: [doctorId], references: [id])
   reports LabReport[]
 
   @@index([clinicId, status])
   @@index([patientId])
+  @@unique([id, clinicId, patientId, visitId])
 }
 
 model LabReport {
@@ -406,9 +409,9 @@ model LabReport {
   contentHash  String?
 
   clinic     Clinic    @relation(fields: [clinicId], references: [id])
-  patient    Patient   @relation(fields: [patientId], references: [id])
-  visit      Visit?    @relation(fields: [visitId], references: [id])
-  labOrder   LabOrder? @relation(fields: [labOrderId], references: [id])
+  patient    Patient   @relation(fields: [patientId, clinicId], references: [id, clinicId])
+  visit      Visit?    @relation(fields: [visitId, clinicId, patientId], references: [id, clinicId, patientId], onDelete: Restrict)
+  labOrder   LabOrder? @relation(fields: [labOrderId, clinicId, patientId, visitId], references: [id, clinicId, patientId, visitId], onDelete: Restrict)
   uploadedBy User      @relation("ReportUploader", fields: [uploadedById], references: [id])
   reviewedBy User?     @relation("ReportReviewer", fields: [reviewedById], references: [id])
 

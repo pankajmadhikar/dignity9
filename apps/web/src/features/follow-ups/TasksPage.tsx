@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '@/services/api';
+import { useAuth } from '@/features/auth/auth-context';
 import { useServerQuery } from '@/hooks/use-server-query';
 import { formatDay, formatMobile, formatWhen, statusLabel, todayYmd } from '@/lib/format';
 import type { FollowUp, LabReport } from '@/types';
@@ -15,6 +16,7 @@ type Tasks = {
 };
 
 export function TasksPage() {
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const [followUpPages, setFollowUpPages] = useState<string[]>([]);
   const [reportPages, setReportPages] = useState<string[]>([]);
@@ -92,7 +94,7 @@ export function TasksPage() {
             <li key={report.id} className="border-t border-line pt-3 text-sm">
               <Link className="font-medium hover:underline" to={`/patients/${report.patient.id}`}>{report.patient.fullName}</Link>
               <div className="text-slate-500">{report.labOrder?.testName ?? report.fileName} · {formatWhen(report.reportedAt)}</div>
-              <a className="text-teal underline" href={`/api/lab-reports/${report.id}/file`} target="_blank" rel="noreferrer">Open file</a>
+              {user?.role !== 'RECEPTIONIST' && <a className="text-teal underline" href={`/api/lab-reports/${report.id}/file`} target="_blank" rel="noreferrer">Open file</a>}
             </li>
           ))}
           {tasks.reportReviews.length === 0 && <li className="text-sm text-slate-500">No reports waiting.</li>}

@@ -17,6 +17,8 @@ const origin = z.string().refine((value) => {
   }
 }, 'Use an HTTP(S) origin without a path or trailing slash');
 
+const vercelStaging = process.env.VERCEL === '1' && process.env.DIGNITY_VERCEL_STAGING === 'true';
+
 const schema = z.object({
   DATABASE_URL: z.string().refine((value) => hasProtocol(value, ['postgresql:', 'postgres:']), 'Use a PostgreSQL URL'),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
@@ -55,9 +57,12 @@ const schema = z.object({
     if (!value.WEB_ORIGIN.startsWith('https://') || value.PUBLIC_APP_URL !== value.WEB_ORIGIN) {
       issue('PUBLIC_APP_URL', 'Production requires one matching HTTPS public and web origin');
     }
-    if (!process.env.REDIS_URL) issue('REDIS_URL', 'Set the production Redis connection explicitly');
+    if (!process.env.REDIS_URL && !vercelStaging) issue('REDIS_URL', 'Set the production Redis connection explicitly');
     if (!process.env.STORAGE_DRIVER) issue('STORAGE_DRIVER', 'Choose production storage explicitly');
-    if (value.TRUST_PROXY !== 'loopback' || !['127.0.0.1', '::1'].includes(value.API_HOST)) {
+    if (vercelStaging && value.ENABLE_REMINDER_DELIVERY) {
+      issue('ENABLE_REMINDER_DELIVERY', 'Vercel staging does not send reminders');
+    }
+    if (!vercelStaging && (value.TRUST_PROXY !== 'loopback' || !['127.0.0.1', '::1'].includes(value.API_HOST))) {
       issue('TRUST_PROXY', 'Production requires a loopback API and loopback TLS proxy');
     }
     if (value.S3_ENDPOINT && !hasProtocol(value.S3_ENDPOINT, ['https:'])) issue('S3_ENDPOINT', 'Use HTTPS for the S3 endpoint');

@@ -23,7 +23,7 @@ import notificationRoutes from './modules/notifications/routes';
 import docsRoutes from './modules/docs/routes';
 import { portalRoutes, shareRoutes } from './modules/documents/portal';
 
-export function createApp() {
+export function createApp({ vercelStaging = false } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', env.TRUST_PROXY === 'loopback' ? 'loopback' : false);
@@ -45,7 +45,8 @@ export function createApp() {
         const level = res.statusCode >= 500 || durationMs >= 1000 ? 'warn' : 'info';
         logger[level]({ group, status: res.statusCode, durationMs }, 'HTTP request completed');
       });
-      if (!req.secure && !['/health', '/ready'].includes(req.path)) {
+      const secure = req.secure || (vercelStaging && req.get('x-forwarded-proto') === 'https');
+      if (!secure && !['/health', '/ready'].includes(req.path)) {
         res.status(400).json({ error: 'HTTPS is required' });
         return;
       }
@@ -54,6 +55,10 @@ export function createApp() {
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)
       && (env.NODE_ENV === 'production' ? origin !== env.WEB_ORIGIN : origin && origin !== env.WEB_ORIGIN)) {
       res.status(403).json({ error: 'This request did not come from the clinic application' });
+      return;
+    }
+    if (vercelStaging && req.is('multipart/*')) {
+      res.status(503).json({ error: 'File uploads are not available on staging.' });
       return;
     }
     next();

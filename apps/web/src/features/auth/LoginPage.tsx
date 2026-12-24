@@ -14,6 +14,9 @@ const schema = z.object({
 
 type LoginValues = z.infer<typeof schema>;
 
+const frontendPreview = import.meta.env.VITE_FRONTEND_ONLY_PREVIEW === 'true';
+const demoPassword = 'Clinic#2026';
+
 const pilots = [
   ['Reception', 'reception@dignity.test'],
   ['Doctor', 'doctor@dignity.test'],
@@ -26,7 +29,7 @@ export function LoginPage() {
   const [error, setError] = useState('');
   const form = useForm<LoginValues>({
     resolver: zodResolver(schema),
-    defaultValues: import.meta.env.DEV ? { email: 'reception@dignity.test', password: 'Clinic#2026' } : { email: '', password: '' },
+    defaultValues: import.meta.env.DEV ? { email: 'reception@dignity.test', password: demoPassword } : { email: '', password: '' },
   });
 
   if (ready && user) return <Navigate to="/" replace />;
@@ -47,6 +50,7 @@ export function LoginPage() {
         <form
           className="w-full max-w-sm"
           onSubmit={form.handleSubmit(async (values) => {
+            if (frontendPreview) return;
             setError('');
             try {
               await api('/api/auth/login', { method: 'POST', body: JSON.stringify(values) });
@@ -58,31 +62,36 @@ export function LoginPage() {
         >
           <div className="font-serif text-4xl md:hidden">Dignity</div>
           <h1 className="mt-2 font-serif text-3xl">Sign in</h1>
-          <p className="mt-1 text-sm text-slate-500">Use the staff account issued for this clinic.</p>
+          <p className="mt-1 text-sm text-slate-500">
+            {frontendPreview ? 'Staging preview: sign-in is unavailable until the backend is connected.' : 'Use the staff account issued for this clinic.'}
+          </p>
           <div className="mt-6 space-y-3">
             <Field label="Email">
-              <TextInput type="email" autoComplete="username" {...form.register('email')} />
+              <TextInput type="email" autoComplete="username" disabled={frontendPreview} {...form.register('email')} />
             </Field>
             {form.formState.errors.email && <p className="text-sm text-rose-800">{form.formState.errors.email.message}</p>}
             <Field label="Password">
-              <TextInput type="password" autoComplete="current-password" {...form.register('password')} />
+              <TextInput type="password" autoComplete="current-password" disabled={frontendPreview} {...form.register('password')} />
             </Field>
             {form.formState.errors.password && <p className="text-sm text-rose-800">{form.formState.errors.password.message}</p>}
             {error && <Banner>{error}</Banner>}
-            <Button className="w-full" disabled={form.formState.isSubmitting}>
+            <Button className="w-full" disabled={frontendPreview || form.formState.isSubmitting}>
               {form.formState.isSubmitting ? 'Signing in…' : 'Enter clinic'}
             </Button>
           </div>
-          {import.meta.env.DEV && <div className="mt-8 rounded-2xl border border-line bg-card p-4 text-sm">
-            <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Pilot accounts</div>
-            <p className="mt-1 text-slate-500">Password for each: Clinic#2026</p>
+          {(import.meta.env.DEV || frontendPreview) && <div className="mt-8 rounded-2xl border border-line bg-card p-4 text-sm">
+            <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{frontendPreview ? 'Local demo accounts' : 'Pilot accounts'}</div>
+            {frontendPreview && <p className="mt-1 text-slate-500">These sample accounts work only with a seeded local setup.</p>}
+            <p className="mt-1 text-slate-500">Password for each: {demoPassword}</p>
             <ul className="mt-3 space-y-1">
               {pilots.map(([role, account]) => (
                 <li key={account} className="flex justify-between gap-3">
                   <span>{role}</span>
-                  <button type="button" className="text-teal underline-offset-2 hover:underline" onClick={() => form.setValue('email', account)}>
-                    {account}
-                  </button>
+                  {frontendPreview ? <span>{account}</span> : (
+                    <button type="button" className="text-teal underline-offset-2 hover:underline" onClick={() => form.setValue('email', account)}>
+                      {account}
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>

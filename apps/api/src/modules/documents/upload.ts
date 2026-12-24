@@ -35,10 +35,10 @@ export async function storeUpload<T>(file: Express.Multer.File, saveRecord: (sto
     const rejected = error instanceof HttpError || (error instanceof Prisma.PrismaClientKnownRequestError
       && ['P2002', 'P2003', 'P2025', 'P2034'].includes(error.code));
     if (rejected) {
-      await deleteStoredFile(storageKey).catch(() => logger.error({ storageKey }, 'Could not remove an unlinked upload'));
+      await deleteStoredFile(storageKey).catch(() => logger.error('Could not remove an unlinked upload'));
     } else {
       // A lost database response may hide a successful commit. Keep the private object for reconciliation.
-      logger.warn({ storageKey }, 'Retained upload after an uncertain metadata write');
+      logger.warn('Retained upload after an uncertain metadata write');
     }
     throw error;
   }

@@ -22,15 +22,15 @@ const worker = new Worker(
   { connection },
 );
 
-worker.on('failed', (job, error) => {
-  logger.error({ err: error, jobId: job?.id }, 'Reminder job failed');
+worker.on('failed', (job) => {
+  logger.error({ attemptsMade: job?.attemptsMade, terminal: job ? job.attemptsMade >= (job.opts.attempts ?? 1) : null }, 'Reminder job failed');
 });
 
 worker.on('ready', () => {
   logger.info('Reminder worker is listening');
 });
 
-worker.on('error', (err) => logger.warn({ err }, 'Reminder worker connection failed'));
+worker.on('error', () => logger.warn('Reminder worker connection failed'));
 connection.on('error', () => {
   // BullMQ reports connection failures through the worker error event.
 });

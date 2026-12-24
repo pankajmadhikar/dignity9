@@ -47,7 +47,7 @@ export async function dispatchDueReminders(
       await enqueue(taskId, dispatch.dueDate.toISOString().slice(0, 10), version);
       await prisma.reminderDispatch.update({ where: key, data: { queuedAt: new Date() } });
     } catch (error) {
-      logger.warn({ err: error, taskId, version, retryAt }, 'Reminder dispatch will retry');
+      logger.warn({ errorType: error instanceof Error ? error.name : 'UnknownError', retryAt }, 'Reminder dispatch will retry');
       // Redis is shared by the batch. Leave unclaimed rows available for the next sweep.
       break;
     }
@@ -84,7 +84,7 @@ export function startReminderDispatch() {
           });
           await connection.connect();
           queue = new Queue('reminders', { connection, skipWaitingForReady: true });
-          queue.on('error', (err) => logger.warn({ err }, 'Reminder producer connection failed'));
+          queue.on('error', () => logger.warn('Reminder producer connection failed'));
         }
         await queue.add('follow-up', { taskId, dueDate, occurrence }, {
           jobId: `follow-up-${taskId}-${occurrence}`,
@@ -94,8 +94,8 @@ export function startReminderDispatch() {
           removeOnFail: 200,
         });
       });
-    } catch (error) {
-      logger.warn({ err: error }, 'Could not scan for due reminder dispatches');
+    } catch {
+      logger.warn('Could not scan for due reminder dispatches');
     } finally {
       connection?.disconnect();
       await queue?.close();

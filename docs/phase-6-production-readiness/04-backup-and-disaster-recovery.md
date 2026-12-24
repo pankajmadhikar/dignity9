@@ -1,0 +1,11 @@
+# 04 — Backup and disaster recovery
+
+**Proposed pilot targets, pending clinic agreement:** RPO ≤24 h for the coordinated database and medical file set; RTO ≤4 h. Run one verified backup every night and before migration. Retain daily backups for 30 days and monthly backups for 12 months, subject to approved clinic retention requirements. If a lower RPO is required, add PostgreSQL WAL/PITR with matching object-version retention and rehearse both together.
+
+- Keep an encrypted, off-host backup in a clinic-approved private project/bucket, protected by separate backup and restore identities. Runtime must not be able to delete backups. Restrict restore access, record access, and test that key access survives a host loss.
+- Coordinate DB and files at the same cut-off: pause writes and the worker; save a custom PostgreSQL dump, local storage archive or S3 version inventory, release SHA/migration list, and any Redis persistence snapshot. Store deployment config and secret *references* separately; restore actual secrets through the secret manager. Reports and shared diagnostics contain counts/status only.
+- Restore into a new isolated database and private storage. Verify archive readability, migration state and SQL-only checks, representative row counts and contents, file byte equality, role boundaries, session and link revocation/expiry, queue state, and a no-consent reminder. Reconcile post-cutoff revocations before opening traffic. Reconcile lost Redis jobs against dispatch/provider outcomes before replaying anything.
+
+**Phase 6 evidence:** `pg_dump -Fc` and filesystem archive restored into separate locations. Restore plus migration checks took **1.96 s** for the small fictional fixture. Counts matched (5 patients, 6 visits, 2 prescriptions, 1 report, 0 documents, 1 follow-up), and authenticated report bytes matched the backup while an unauthenticated request was denied. A separate populated prior-schema backup was restored and migrated. This does not establish the production RTO, encrypted off-host restore, or coincident provider/S3 recovery.
+
+See also the [Phase 4.1 rehearsal](../phase-4-1-clinic-acceptance/03-deployment-recovery.md) for isolated Redis and restored-session/link cases.

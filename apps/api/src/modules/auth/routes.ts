@@ -18,15 +18,12 @@ import { authed, parse, requireAuth, wrap } from '../../middleware/auth';
 
 const router = Router();
 
-function cookieOptions() {
-  return {
-    httpOnly: true,
-    sameSite: 'lax' as const,
-    secure: process.env.NODE_ENV === 'production',
-    maxAge: SESSION_HOURS * 60 * 60 * 1000,
-    path: '/',
-  };
-}
+const cookieOptions = {
+  httpOnly: true,
+  sameSite: 'lax' as const,
+  secure: process.env.NODE_ENV === 'production',
+  path: '/',
+};
 
 router.post(
   '/login',
@@ -59,7 +56,7 @@ router.post(
         entityType: 'User', entityId: user.id, ip: clientIp(req),
       });
     }, { isolationLevel: 'Serializable' });
-    res.cookie(SESSION_COOKIE, token, cookieOptions());
+    res.cookie(SESSION_COOKIE, token, { ...cookieOptions, maxAge: SESSION_HOURS * 60 * 60 * 1000 });
     res.json({ user: toAuthUser(user) });
   }),
 );
@@ -70,7 +67,7 @@ router.post(
   wrap(async (req, res) => {
     const token = req.cookies?.[SESSION_COOKIE] as string | undefined;
     if (token) await prisma.session.deleteMany({ where: { tokenHash: hashToken(token) } });
-    res.clearCookie(SESSION_COOKIE, { path: '/' });
+    res.clearCookie(SESSION_COOKIE, cookieOptions);
     res.status(204).end();
   }),
 );
@@ -118,7 +115,7 @@ router.post(
         entityType: 'User', entityId: user.id, ip: clientIp(req),
       });
     }, { isolationLevel: 'Serializable' });
-    res.clearCookie(SESSION_COOKIE, { path: '/' });
+    res.clearCookie(SESSION_COOKIE, cookieOptions);
     res.status(204).end();
   }),
 );

@@ -15,24 +15,15 @@ export async function deliverMessage(input: {
   to: string;
   body: string;
 }): Promise<Delivery> {
+  if (!env.ENABLE_REMINDER_DELIVERY) return { status: 'SKIPPED', error: 'Reminder delivery is disabled' };
   if (input.channel === 'WHATSAPP') return sendWhatsApp(input.to, input.body);
   return sendSms(input.to, input.body);
 }
 
 async function sendWhatsApp(to: string, body: string): Promise<Delivery> {
-  if (!env.WHATSAPP_TOKEN || !env.WHATSAPP_PHONE_ID) {
+  if (!env.WHATSAPP_TOKEN || !env.WHATSAPP_PHONE_ID || !env.WHATSAPP_TEMPLATE) {
     return { status: 'SKIPPED', error: 'WhatsApp Business is not configured' };
   }
-  const template = env.WHATSAPP_TEMPLATE
-    ? {
-        type: 'template',
-        template: {
-          name: env.WHATSAPP_TEMPLATE,
-          language: { code: 'en' },
-          components: [{ type: 'body', parameters: [{ type: 'text', text: body.slice(0, 900) }] }],
-        },
-      }
-    : { type: 'text', text: { preview_url: false, body } };
   const response = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_ID}/messages`, {
     method: 'POST',
     signal: AbortSignal.timeout(10000),
@@ -43,7 +34,12 @@ async function sendWhatsApp(to: string, body: string): Promise<Delivery> {
     body: JSON.stringify({
       messaging_product: 'whatsapp',
       to,
-      ...template,
+      type: 'template',
+      template: {
+        name: env.WHATSAPP_TEMPLATE,
+        language: { code: 'en' },
+        components: [{ type: 'body', parameters: [{ type: 'text', text: body.slice(0, 900) }] }],
+      },
     }),
   });
   if (!response.ok) {
@@ -54,7 +50,7 @@ async function sendWhatsApp(to: string, body: string): Promise<Delivery> {
 }
 
 async function sendSms(to: string, body: string): Promise<Delivery> {
-  if (!env.SMS_API_URL || !env.SMS_API_KEY) {
+  if (!env.SMS_API_URL?.startsWith('https://') || !env.SMS_API_KEY) {
     return { status: 'SKIPPED', error: 'SMS provider is not configured' };
   }
   const response = await fetch(env.SMS_API_URL, {

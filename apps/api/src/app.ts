@@ -25,7 +25,8 @@ import { portalRoutes, shareRoutes } from './modules/documents/portal';
 
 export function createApp() {
   const app = express();
-  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.set('trust proxy', env.TRUST_PROXY === 'loopback' ? 'loopback' : false);
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -35,8 +36,23 @@ export function createApp() {
   app.use(cors({ origin: [env.WEB_ORIGIN], credentials: true }));
   app.use('/api', (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
+    if (env.NODE_ENV === 'production') {
+      const start = performance.now();
+      const first = req.path.split('/')[1];
+      const group = operationsGroups.has(first) ? first : 'other';
+      res.on('finish', () => {
+        const durationMs = Math.round(performance.now() - start);
+        const level = res.statusCode >= 500 || durationMs >= 1000 ? 'warn' : 'info';
+        logger[level]({ group, status: res.statusCode, durationMs }, 'HTTP request completed');
+      });
+      if (!req.secure && !['/health', '/ready'].includes(req.path)) {
+        res.status(400).json({ error: 'HTTPS is required' });
+        return;
+      }
+    }
     const origin = req.get('Origin');
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && origin && origin !== env.WEB_ORIGIN) {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)
+      && (env.NODE_ENV === 'production' ? origin !== env.WEB_ORIGIN : origin && origin !== env.WEB_ORIGIN)) {
       res.status(403).json({ error: 'This request did not come from the clinic application' });
       return;
     }
@@ -56,7 +72,7 @@ export function createApp() {
       res.status(503).json({ ok: false, database: 'unavailable' });
     }
   });
-  app.use('/api', docsRoutes);
+  if (env.NODE_ENV !== 'production') app.use('/api', docsRoutes);
   app.use('/api/auth', authRoutes);
   app.use('/api/patients', patientRoutes);
   app.use('/api/queue', queueRoutes);
@@ -120,3 +136,6 @@ export function createApp() {
 
   return app;
 }
+
+const operationsGroups = new Set(['health', 'ready', 'auth', 'patients', 'queue', 'visits', 'catalogue',
+  'prescriptions', 'lab-orders', 'lab-reports', 'labs', 'tasks', 'portal', 'users', 'notifications']);

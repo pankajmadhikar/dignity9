@@ -98,6 +98,58 @@ describe('clinic access boundaries', () => {
     expect(duplicate.body.details.duplicates[0].patientCode).toBe(first.body.patient.patientCode);
   });
 
+  it('serializes duplicate registration and gives different patients different codes', async () => {
+    const desk = await login('reception@test.clinic');
+    const registration = { fullName: 'Fictional Desk Patient', sex: 'UNDISCLOSED', mobile: '9234567050', ageYears: 30 };
+    const responses = await Promise.all([desk.post('/api/patients').send(registration), desk.post('/api/patients').send(registration)]);
+    expect(responses.map(({ status }) => status).sort()).toEqual([201, 409]);
+    expect(responses.find(({ status }) => status === 409)?.body.details.duplicates).toHaveLength(1);
+    const different = await Promise.all(['9234567051', '9234567052'].map((mobile) =>
+      desk.post('/api/patients').send({ ...registration, mobile }).expect(201)));
+    expect(new Set(different.map(({ body }) => body.patient.patientCode)).size).toBe(2);
+  });
+
+  it('appends desk vitals to the matching open visit and rejects stale queue moves', async () => {
+    const desk = await login('reception@test.clinic');
+    const doctor = await login('doctor@test.clinic');
+    const lab = await login('lab@test.clinic');
+    const outsider = await login('outsider@test.clinic');
+    const patientIds = await Promise.all(['9234567053', '9234567054'].map(async (mobile) =>
+      (await desk.post('/api/patients').send({ fullName: `Fictional ${mobile}`, mobile, sex: 'UNDISCLOSED', ageYears: 30 }).expect(201)).body.patient.id));
+    const first = (await desk.post('/api/queue').send({ patientId: patientIds[0], chiefComplaint: 'Fictional check', vitals: { pulse: 72 } }).expect(201)).body.entry;
+    await desk.post('/api/queue').send({ patientId: patientIds[1], chiefComplaint: 'Fictional check' }).expect(201);
+    const path = `/api/visits/${first.visit.id}/vitals`;
+    await desk.post(path).send({ patientId: patientIds[1], pulse: 75 }).expect(409);
+    await desk.post(path).send({ patientId: patientIds[0], spo2: 150 }).expect(400);
+    await lab.post(path).send({ patientId: patientIds[0], pulse: 75 }).expect(403);
+    await outsider.post(path).send({ pulse: 75 }).expect(404);
+    await desk.post(path).send({ patientId: patientIds[0], pulse: 75 }).expect(201);
+    const move = { direction: 'down', reason: 'Fictional movement', expectedUpdatedAt: first.updatedAt };
+    await desk.post(`/api/queue/${first.id}/reorder`).send(move).expect(200);
+    await desk.post(`/api/queue/${first.id}/reorder`).send(move).expect(409);
+    await doctor.post(`/api/queue/${first.id}/start`).expect(200);
+    await desk.post(path).send({ patientId: patientIds[0], pulse: 76 }).expect(409);
+    const chart = (await doctor.get(`/api/visits/${first.visit.id}`).expect(200)).body.visit;
+    expect(chart.vitals.map(({ pulse }: { pulse: number }) => pulse)).toEqual([75, 72]);
+  });
+
+  it('updates staff access transactionally and invalidates previous sessions', async () => {
+    const admin = await login('admin@test.clinic');
+    const lab = await login('lab@test.clinic');
+    const desk = await login('reception@test.clinic');
+    const { users } = (await admin.get('/api/users').expect(200)).body;
+    await desk.patch(`/api/users/${users[0].id}`).send({ role: 'ADMIN' }).expect(403);
+    const own = users.find(({ email }: { email: string }) => email === 'admin@test.clinic');
+    const target = users.find(({ email }: { email: string }) => email === 'lab@test.clinic');
+    await admin.patch(`/api/users/${own.id}`).send({ role: 'LAB' }).expect(400);
+    await admin.patch(`/api/users/${target.id}`).send({ role: 'RECEPTIONIST', name: 'Fictional New Desk' }).expect(200);
+    await lab.get('/api/auth/me').expect(401);
+    expect((await (await login('lab@test.clinic')).get('/api/auth/me').expect(200)).body.user.role).toBe('RECEPTIONIST');
+    await desk.get('/api/prescription-templates').expect(403);
+    await admin.get('/api/prescription-templates').expect(200);
+    await admin.post('/api/prescription-templates').send({ name: 'Fictional', items: [] }).expect(403);
+  });
+
   it('keeps diagnosis from the receptionist and blocks prescription approval', async () => {
     const desk = await login('reception@test.clinic');
     const doctor = await login('doctor@test.clinic');
@@ -182,6 +234,17 @@ describe('clinic access boundaries', () => {
     });
     const orderId = finalized.body.labOrders[0].id;
     const file = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF');
+    expect((await lab.get('/api/labs').query({ q: visitId, patientId: patientA.body.patient.id }).expect(200)).body.orders[0].id).toBe(orderId);
+    expect((await lab.get('/api/labs').query({ q: '+91 99887 76655' }).expect(200)).body.orders[0].id).toBe(orderId);
+    expect((await lab.get('/api/labs').query({ q: visitId, patientId: patientB.body.patient.id }).expect(200)).body.orders).toEqual([]);
+    await lab.post(`/api/lab-orders/${orderId}/report`).field('patientId', patientB.body.patient.id)
+      .attach('file', file, { filename: 'glucose.pdf', contentType: 'application/pdf' }).expect(409);
+    await lab.post(`/api/lab-orders/${orderId}/report`).attach('file', Buffer.from('invalid signature'), {
+      filename: 'wrong.pdf', contentType: 'application/pdf',
+    }).expect(400);
+    await lab.post(`/api/lab-orders/${orderId}/report`).attach('file', Buffer.alloc(10 * 1024 * 1024 + 1), {
+      filename: 'too-large.pdf', contentType: 'application/pdf',
+    }).expect(400);
     const uploaded = await lab
       .post(`/api/lab-orders/${orderId}/report`)
       .attach('file', file, { filename: 'glucose.pdf', contentType: 'application/pdf' })
@@ -224,6 +287,26 @@ describe('clinic access boundaries', () => {
     expect(crossedFile.status).toBe(404);
     await doctor.post(`/api/lab-reports/${reportId}/review`).send({}).expect(200);
     await desk.get(`/api/lab-reports/${reportId}/file`).expect(200);
+    const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XXuYAAAAASUVORK5CYII=', 'base64');
+    const secondReport = (await lab.post(`/api/lab-orders/${orderId}/report`).attach('file', image, {
+      filename: 'fictional.png', contentType: 'image/png',
+    }).expect(201)).body.report;
+    await desk.get(`/api/lab-reports/${secondReport.id}/file`).expect(404);
+    await doctor.post(`/api/lab-reports/${secondReport.id}/review`).send({}).expect(200);
+    const reviewed = (await lab.get('/api/labs').query({ view: 'reviewed', patientId: patientA.body.patient.id }).expect(200)).body;
+    expect(reviewed.orders[0].reports.map(({ id }: { id: string }) => id)).toEqual([secondReport.id, reportId]);
+    const originalOrder = await prisma.labOrder.findUniqueOrThrow({ where: { id: orderId } });
+    await prisma.labOrder.createMany({ data: Array.from({ length: 51 }, (_, index) => ({
+      clinicId: originalOrder.clinicId, patientId: originalOrder.patientId, visitId,
+      doctorId: originalOrder.doctorId, testName: `Fictional paged order ${index}`, createdAt: new Date('2026-01-01'),
+    })) });
+    const open = (await lab.get('/api/labs').query({ patientId: originalOrder.patientId }).expect(200)).body;
+    const older = (await lab.get('/api/labs').query({ patientId: originalOrder.patientId, after: open.nextAfter }).expect(200)).body;
+    expect(open.orders).toHaveLength(50);
+    expect(older.orders).toHaveLength(1);
+    expect(older.nextAfter).toBeNull();
+    expect(open.orders.map(({ id }: { id: string }) => id)).not.toContain(older.orders[0].id);
+    await lab.get('/api/labs').query({ after: open.nextAfter, patientId: patientB.body.patient.id }).expect(400);
   });
 
   it('rejects foreign browser mutations and malformed JSON before doing a write', async () => {
@@ -275,6 +358,9 @@ describe('clinic access boundaries', () => {
     expect(fresh.latestVital).toBeNull();
     const older = (await desk.get(`/api/patients/${patient.id}`).query({ visitAfter: fresh.nextVisitAfter }).expect(200)).body;
     expect(older.visits.map(({ id }: { id: string }) => id)).toEqual(['history-01', 'history-00']);
+    const leanPage = (await desk.get(`/api/patients/${patient.id}`).query({ view: 'visits', visitAfter: fresh.nextVisitAfter }).expect(200)).body;
+    expect(leanPage.visits).toEqual(older.visits);
+    expect(leanPage.labOrders).toEqual([]);
     await desk.get(`/api/patients/${other.id}`).query({ visitAfter: fresh.nextVisitAfter }).expect(400);
     expect((await desk.get('/api/patients').query({ q: '+91 92345 67018' }).expect(200)).body.patients[0].id).toBe(patient.id);
     const doctor = await login('doctor@test.clinic');
@@ -418,11 +504,15 @@ describe('clinic access boundaries', () => {
     await doctor.post(`/api/queue/${entry.id}/start`).expect(200);
     const issued = await doctor.post(`/api/visits/${entry.visit.id}/finalize`).send({ followUpDate: dueDate }).expect(200);
     const task = await prisma.followUpTask.findFirstOrThrow({ where: { visitId: entry.visit.id } });
+    const before = (await desk.get('/api/tasks').query({ followUpView: 'upcoming' }).expect(200)).body.followUps[0];
+    expect(before).toMatchObject({ id: task.id, reminderStatus: 'SCHEDULED', patient: { consentSms: false, consentWhatsapp: false } });
     await desk.patch(`/api/tasks/${task.id}`).send({ status: 'RESCHEDULED', followUpDate: movedDate }).expect(200);
+    await desk.patch(`/api/tasks/${task.id}`).send({ status: 'COMPLETED', expectedUpdatedAt: before.updatedAt }).expect(409);
     await doctor.post(`/api/visits/${entry.visit.id}/finalize`).send({
       reason: 'Fictional stale correction', expectedFollowUpRevision: issued.body.followUp.revision, followUpDate: dueDate,
     }).expect(409);
     await desk.patch(`/api/tasks/${task.id}`).send({ status: 'CANCELLED', reason: 'Fictional cancellation' }).expect(200);
+    expect((await desk.get('/api/tasks').query({ followUpView: 'closed' }).expect(200)).body.followUps[0]).toMatchObject({ id: task.id, status: 'CANCELLED', reminderStatus: null });
     await desk.patch(`/api/tasks/${task.id}`).send({ status: 'RESCHEDULED', followUpDate: movedDate }).expect(409);
     const chart = await doctor.get(`/api/visits/${entry.visit.id}`).expect(200);
     expect(chart.body.visit.followUp.dueDate).toBeNull();

@@ -9,7 +9,7 @@ type Template = { id: string; name: string; items: RxItem[]; advice: string | nu
 export function PrescriptionTemplates({ items, occupied, onApply }: {
   items: RxItem[];
   occupied: number;
-  onApply: (template: Template) => void;
+  onApply?: (template: Template) => void;
 }) {
   const [open, setOpen] = useState(false);
   const templates = useQuery({
@@ -46,12 +46,12 @@ export function PrescriptionTemplates({ items, occupied, onApply }: {
               {matches?.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
             </Select>
           </Field>
-          <Button variant="secondary" disabled={!chosen || busy || Boolean(overLimit)} onClick={() => {
+          {onApply && <Button variant="secondary" disabled={!chosen || busy || Boolean(overLimit)} onClick={() => {
             if (chosen && !overLimit) {
               onApply(chosen);
               setMessage('Template medicines added to this draft. Review them before approving.');
             }
-          }}>Add template medicines</Button>
+          }}>Add template medicines</Button>}
           <Button variant="ghost" disabled={!chosen || busy} onClick={async () => {
             if (!chosen || !window.confirm(`Delete the clinic template “${chosen.name}”?`)) return;
             setBusy(true);
@@ -82,7 +82,7 @@ export function PrescriptionTemplates({ items, occupied, onApply }: {
           {chosen.advice && <p>Advice: {chosen.advice}</p>}
           {overLimit && <p>Remove rows before adding this template. A prescription can have up to 30 medicines.</p>}
         </div>}
-        <form className="flex flex-wrap items-end gap-2" onSubmit={async (event) => {
+        {onApply && <form className="flex flex-wrap items-end gap-2" onSubmit={async (event) => {
           event.preventDefault();
           setBusy(true);
           setError('');
@@ -107,7 +107,7 @@ export function PrescriptionTemplates({ items, occupied, onApply }: {
             <TextInput value={name} onChange={(event) => setName(event.target.value)} minLength={2} maxLength={80} required />
           </Field>
           <Button variant="secondary" disabled={busy || !medicines.length || name.trim().length < 2}>Save medicine rows</Button>
-        </form>
+        </form>}
         <p className="text-xs text-slate-500">Templates are shared with clinic doctors. Use a generic name and keep patient-specific information out of medicine instructions.</p>
       </div>
     </details>

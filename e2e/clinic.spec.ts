@@ -98,6 +98,116 @@ test('switching patients at the desk clears visit details', async ({ page }) => 
   await expect(page.getByLabel('Emergency priority')).not.toBeChecked();
 });
 
+test('reception registers, sees the live queue after reconnect, and records repeat vitals', async ({ browser, page, context }) => {
+  test.setTimeout(45_000);
+  await page.goto('/login');
+  await page.getByRole('button', { name: 'Enter clinic' }).click();
+  await expect(page.getByText('Live queue', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'New patient' }).click();
+  const name = 'Fictional Phase Five Desk';
+  await page.getByLabel('Full name (required)').fill(name);
+  await page.getByLabel('Mobile (required)').fill('+91 92345 67211');
+  await page.getByLabel('Age, if date of birth is unknown').fill('35');
+  await page.getByRole('navigation').getByRole('link', { name: 'Patients', exact: true }).first().click();
+  await page.getByRole('dialog', { name: 'Leave patient details?' }).getByRole('button', { name: 'Keep editing' }).click();
+  await expect(page.getByLabel('Mobile (required)')).toHaveValue('+91 92345 67211');
+  await page.getByRole('button', { name: 'Create patient' }).click();
+  await expect(page.getByText(/registered · DG-/)).toBeVisible();
+  await page.getByLabel('Reason for visit').fill('Fictional repeat readings');
+  await page.getByLabel('BP systolic').fill('122');
+  await page.getByLabel('BP diastolic').fill('78');
+  await page.getByRole('button', { name: 'Add for today' }).click();
+  const row = page.getByRole('article', { name: `Queue entry for ${name}` });
+  await expect(page.getByRole('link', { name, exact: true })).toBeVisible();
+  await row.getByRole('button', { name: 'Record vitals' }).click();
+  const repeat = page.getByRole('dialog', { name: 'Record another reading' });
+  await repeat.getByLabel('Pulse (bpm)').fill('77');
+  await repeat.getByRole('button', { name: 'Save new reading' }).click();
+  await expect(page.getByText(/Previous readings retained/)).toBeVisible();
+  const secondDesk = await browser.newContext();
+  try {
+    const base = new URL(page.url()).origin;
+    const login = await secondDesk.request.post(`${base}/api/auth/login`, { data: { email: 'reception@dignity.test', password: 'Clinic#2026' } });
+    expect(login.ok()).toBeTruthy();
+    const found = await secondDesk.request.get(`${base}/api/patients?q=9234567211`);
+    const patient = (await found.json()).patients[0];
+    const list = await secondDesk.request.get(`${base}/api/queue`);
+    const entry = (await list.json()).entries.find((item: { visit: { patient: { id: string } } }) => item.visit.patient.id === patient.id);
+    await context.setOffline(true);
+    await expect(page.getByText('Offline', { exact: true })).toBeVisible();
+    expect((await secondDesk.request.patch(`${base}/api/queue/${entry.id}`, { data: { status: 'NO_SHOW', reason: 'Fictional offline handoff' } })).ok()).toBeTruthy();
+    await context.setOffline(false);
+    await expect(row.getByText('No show', { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('link', { name, exact: true })).toBeVisible();
+    await expect(page.getByText('Closed visits', { exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 750 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  } finally {
+    await secondDesk.close();
+  }
+});
+
+test('laboratory upload failure can be retried and reviewed history stays searchable', async ({ browser, page }) => {
+  test.setTimeout(45_000);
+  const name = 'Fictional Phase Five Laboratory';
+  await page.goto('/login');
+  await page.getByRole('button', { name: 'doctor@dignity.test' }).click();
+  await page.getByRole('button', { name: 'Enter clinic' }).click();
+  await expect(page.getByRole('heading', { name: 'Queue', exact: true })).toBeVisible();
+  const patientResponse = await page.request.post('/api/patients', { data: { fullName: name, mobile: '9234567212', sex: 'UNDISCLOSED', ageYears: 27, confirmDuplicate: true } });
+  expect(patientResponse.ok()).toBeTruthy();
+  const { patient } = await patientResponse.json();
+  const queued = await page.request.post('/api/queue', { data: { patientId: patient.id, chiefComplaint: 'Fictional lab workflow' } });
+  expect(queued.ok()).toBeTruthy();
+  const { entry } = await queued.json();
+  expect((await page.request.post(`/api/queue/${entry.id}/start`)).ok()).toBeTruthy();
+  expect((await page.request.post(`/api/visits/${entry.visit.id}/finalize`, { data: { labTests: ['Fictional Phase Five Order'] } })).ok()).toBeTruthy();
+  const labor = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  try {
+    expect((await labor.request.post('/api/auth/login', { data: { email: 'lab@dignity.test', password: 'Clinic#2026' } })).ok()).toBeTruthy();
+    const labPage = await labor.newPage();
+    await labPage.goto('/labs');
+    await labPage.getByRole('textbox', { name: 'Find laboratory orders' }).fill(patient.patientCode);
+    await expect(labPage.getByRole('link', { name, exact: true })).toBeVisible();
+    const file = labPage.getByLabel('Report file for Fictional Phase Five Order');
+    await file.setInputFiles({ name: 'fictional-phase-five.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n% Fictional fixture\n%%EOF') });
+    await labPage.route('**/api/lab-orders/*/report', (route) => route.abort(), { times: 1 });
+    await labPage.getByRole('button', { name: 'Upload report' }).click();
+    await expect(labPage.getByRole('alert').filter({ hasText: 'Upload was not confirmed' })).toBeVisible();
+    await labPage.getByRole('button', { name: 'Upload report' }).click();
+    await expect(labPage.getByText('awaiting review', { exact: false }).first()).toBeVisible();
+    await page.goto(`/labs?patientId=${patient.id}`);
+    await page.getByRole('button', { name: 'Mark this report reviewed' }).click();
+    await expect(page.getByText(/Reviewed: fictional-phase-five\.pdf/)).toBeVisible();
+    await labPage.getByRole('combobox', { name: 'Worklist' }).selectOption('reviewed');
+    await expect(labPage.getByRole('link', { name: 'fictional-phase-five.pdf' })).toBeVisible();
+    await labPage.setViewportSize({ width: 320, height: 750 });
+    expect(await labPage.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  } finally {
+    await labor.close();
+  }
+});
+
+test('admin creates and edits a staff role and manages catalogue labels', async ({ page }) => {
+  await page.goto('/login');
+  await page.getByRole('button', { name: 'admin@dignity.test' }).click();
+  await page.getByRole('button', { name: 'Enter clinic' }).click();
+  const staffForm = page.locator('form').filter({ has: page.getByRole('button', { name: 'Add staff', exact: true }) });
+  await staffForm.getByRole('textbox', { name: 'Name', exact: true }).fill('Fictional Phase Five Staff');
+  await staffForm.getByRole('textbox', { name: 'Email', exact: true }).fill('phase-five-staff@dignity.test');
+  await page.getByLabel('Initial password').fill('Fictional#2026');
+  await page.getByRole('button', { name: 'Add staff', exact: true }).click();
+  await expect(page.getByText('Staff account created.')).toBeVisible();
+  await page.getByRole('button', { name: 'Edit Fictional Phase Five Staff' }).click();
+  await page.getByRole('combobox', { name: 'Role', exact: true }).selectOption('LAB');
+  await page.getByRole('button', { name: 'Save staff changes' }).click();
+  await expect(page.getByText('Updated Fictional Phase Five Staff.')).toBeVisible();
+  await page.getByRole('textbox', { name: 'Medicines', exact: true }).fill('Fictional Phase Five Label');
+  await page.getByRole('button', { name: 'Save suggestions' }).click();
+  await expect(page.getByText('Suggestions saved.')).toBeVisible();
+});
+
 test('doctor reviews, approves and retrieves a prescription from history', async ({ page }) => {
   await page.goto('/login');
   await page.getByRole('button', { name: 'doctor@dignity.test' }).click();

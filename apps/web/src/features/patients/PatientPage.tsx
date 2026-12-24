@@ -17,6 +17,7 @@ type Chart = {
     createdAt: string;
     chiefComplaint: string | null;
     diagnosis: string | null;
+    latestVital: Vital | null;
     doctor: { name: string } | null;
     queue: { status: string; tokenNumber: number } | null;
     prescriptions: Array<{ id: string; version: number }>;
@@ -41,7 +42,7 @@ function PatientChart({ id }: { id: string }) {
   const chartQuery = useQuery({ queryKey: ['patient', id], queryFn: ({ signal }) => api<Chart>(`/api/patients/${id}`, { signal }) });
   const historyQuery = useQuery({
     queryKey: ['patient', id, 'visits', visitAfter],
-    queryFn: ({ signal }) => api<Chart>(`/api/patients/${id}?visitAfter=${encodeURIComponent(visitAfter ?? '')}`, { signal }),
+    queryFn: ({ signal }) => api<Chart>(`/api/patients/${id}?view=visits&visitAfter=${encodeURIComponent(visitAfter ?? '')}`, { signal }),
     enabled: Boolean(visitAfter),
   });
   const [editing, setEditing] = useState(false);
@@ -80,9 +81,7 @@ function PatientChart({ id }: { id: string }) {
         </p>
         {canEdit && (
           <div className="mt-4 flex flex-wrap gap-2">
-            <Button variant="secondary" onClick={() => setEditing((value) => !value)}>
-              {editing ? 'Close editor' : 'Edit details'}
-            </Button>
+            {!editing && <Button variant="secondary" onClick={() => setEditing(true)}>Edit details</Button>}
             <Button
               variant="secondary"
               disabled={shareBusy}
@@ -136,6 +135,7 @@ function PatientChart({ id }: { id: string }) {
           <div className="mt-4">
             <PatientForm
               patientId={patient.id}
+              onCancel={() => setEditing(false)}
               canEditHistory={user?.role === 'DOCTOR' || user?.role === 'ADMIN'}
               initial={{
                 fullName: patient.fullName,
@@ -179,6 +179,7 @@ function PatientChart({ id }: { id: string }) {
                     <div className="font-medium">{formatWhen(visit.createdAt)}</div>
                     <div className="text-sm">{visit.chiefComplaint}</div>
                     {visit.diagnosis && <div className="text-sm text-slate-600">{visit.diagnosis}</div>}
+                    {visit.latestVital && <p className="text-xs text-slate-600">{vitalSummary(visit.latestVital)} · {formatWhen(visit.latestVital.recordedAt)}</p>}
                     <div className="text-xs text-slate-500">{visit.doctor?.name}</div>
                     {visit.prescriptions.map((prescription) => (
                       <a key={prescription.id} className="mr-2 inline-block text-xs text-teal underline" href={`/api/prescriptions/${prescription.id}/pdf`} target="_blank" rel="noreferrer">
@@ -222,6 +223,7 @@ function PatientChart({ id }: { id: string }) {
         </Card>}
         <Card className="p-5">
           <h3 className="font-serif text-2xl">Laboratory</h3>
+          <Link className="text-sm text-teal underline" to={`/labs?patientId=${encodeURIComponent(patient.id)}`}>Find laboratory orders for this patient</Link>
           <ul className="mt-3 space-y-3">
             {chart.labOrders.map((order) => (
               <li key={order.id}>

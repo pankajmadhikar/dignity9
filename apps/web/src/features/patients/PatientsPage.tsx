@@ -22,9 +22,10 @@ export function PatientsPage({ creating = false }: { creating?: boolean }) {
   const directory = useQuery({
     queryKey: ['patients', debounced],
     enabled: !creating,
-    queryFn: () => api<{ patients: Patient[] }>(debounced ? `/api/patients?q=${encodeURIComponent(debounced)}` : '/api/patients'),
+    queryFn: ({ signal }) => api<{ patients: Patient[] }>(debounced ? `/api/patients?q=${encodeURIComponent(debounced)}` : '/api/patients', { signal }),
   });
-  const patients = directory.data?.patients ?? [];
+  const searching = query.trim() !== debounced || directory.isPending;
+  const patients = searching ? [] : directory.data?.patients ?? [];
 
   if (creating) {
     return (
@@ -39,15 +40,15 @@ export function PatientsPage({ creating = false }: { creating?: boolean }) {
   return (
     <div className="mx-auto max-w-3xl">
       <div className="mb-4 flex items-center justify-between gap-3">
-        <TextInput placeholder="Search name, mobile, or ID" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <TextInput aria-label="Search patients" maxLength={120} placeholder="Name, mobile, or patient ID" value={query} onChange={(event) => setQuery(event.target.value)} />
         {user?.role !== 'LAB' && <Link className="shrink-0 rounded-lg bg-teal px-3 py-2 text-sm font-medium text-white" to="/patients/new">
           New patient
         </Link>}
       </div>
       <Card>
-        {directory.isPending && <p className="p-5 text-sm text-slate-500">Looking up patients…</p>}
-        {directory.isError && <p className="p-5 text-sm text-rose-800" role="alert">{directory.error.message}</p>}
-        {directory.isSuccess && patients.length === 0 && <p className="p-5 text-sm text-slate-500">No patients to show.</p>}
+        {searching && <p role="status" className="p-5 text-sm text-slate-500">Looking up patients…</p>}
+        {!searching && directory.isError && <p className="p-5 text-sm text-rose-800" role="alert">{directory.error.message}</p>}
+        {!searching && directory.isSuccess && patients.length === 0 && <p className="p-5 text-sm text-slate-500">No matching patients.</p>}
         {patients.length > 0 && (
           <Table>
             <TableHeader>

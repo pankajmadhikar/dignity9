@@ -117,26 +117,26 @@ router.post(
     if (!dateOfBirth && ageYears == null) throw new HttpError(400, 'Enter a date of birth or an age');
 
     const fullName = body.fullName.replace(/\s+/g, ' ').trim();
-    const duplicates = await prisma.patient.findMany({
-      where: {
-        clinicId: user.clinicId,
-        OR: [
-          { mobile },
-          ...(dateOfBirth
-            ? [{ fullName: { equals: fullName, mode: 'insensitive' as const }, dateOfBirth }]
-            : []),
-        ],
-      },
-      select: patientSelect,
-      take: 5,
-    });
-    if (duplicates.length && !body.confirmDuplicate) {
-      throw new HttpError(409, 'A matching patient already exists. Open that profile or confirm a new record.', {
-        duplicates: duplicates.map(duplicateCard),
-      });
-    }
-
     const patient = await prisma.$transaction(async (tx) => {
+      // Serialize registration in this clinic so the duplicate check and code
+      // allocation see a previously committed registration from another desk.
+      await tx.$queryRaw`SELECT id FROM "Clinic" WHERE id = ${user.clinicId} FOR NO KEY UPDATE`;
+      const duplicates = await tx.patient.findMany({
+        where: {
+          clinicId: user.clinicId,
+          OR: [
+            { mobile },
+            ...(dateOfBirth ? [{ fullName: { equals: fullName, mode: 'insensitive' as const }, dateOfBirth }] : []),
+          ],
+        },
+        select: patientSelect,
+        take: 5,
+      });
+      if (duplicates.length && !body.confirmDuplicate) {
+        throw new HttpError(409, 'A matching patient already exists. Open that profile or confirm a new record.', {
+          duplicates: duplicates.map(duplicateCard),
+        });
+      }
       const created = await tx.patient.create({
         data: {
           clinicId: user.clinicId,
@@ -166,7 +166,7 @@ router.post(
         ip: clientIp(req),
       });
       return created;
-    });
+    }, { isolationLevel: 'ReadCommitted' });
 
     res.status(201).json({ patient: presentPatient(patient, user.role) });
   }),
@@ -176,7 +176,11 @@ router.get(
   '/:id',
   wrap(async (req, res) => {
     const user = authed(req);
-    const after = parse(z.string().min(1).max(80).optional(), req.query.visitAfter);
+    const { visitAfter: after, view } = parse(z.object({
+      visitAfter: z.string().min(1).max(80).optional(),
+      view: z.enum(['visits']).optional(),
+    }), req.query);
+    const visitsOnly = view === 'visits';
     const patient = await prisma.patient.findFirst({
       where: { id: req.params.id, clinicId: user.clinicId },
       select: patientSelect,
@@ -197,7 +201,13 @@ router.get(
         include: {
           doctor: { select: { id: true, name: true } },
           queue: { select: { status: true, tokenNumber: true, priority: true } },
-          consultation: { select: { diagnosis: true, status: true, symptoms: true, treatmentPlan: true } },
+          consultation: clinical ? { select: { diagnosis: true, status: true } } : false,
+          vitals: clinical ? {
+            take: 1,
+            orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }],
+            select: { id: true, recordedAt: true, systolic: true, diastolic: true, pulse: true, temperatureC: true,
+              weightKg: true, heightCm: true, bmi: true, spo2: true, glucose: true },
+          } : false,
           prescriptions: {
             where: { status: 'APPROVED' },
             orderBy: { version: 'desc' },
@@ -205,16 +215,17 @@ router.get(
           },
         },
       }),
-      prisma.document.findMany({
+      visitsOnly ? [] : prisma.document.findMany({
         where: { patientId: patient.id, clinicId: user.clinicId },
         orderBy: { createdAt: 'desc' },
         include: { uploadedBy: { select: { id: true, name: true } } },
       }),
-      prisma.labOrder.findMany({
+      visitsOnly ? [] : prisma.labOrder.findMany({
         where: { patientId: patient.id, clinicId: user.clinicId },
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         include: {
           reports: {
+            orderBy: [{ reportedAt: 'desc' }, { id: 'desc' }],
             select: {
               id: true,
               fileName: true,
@@ -227,17 +238,17 @@ router.get(
           },
         },
       }),
-      prisma.followUpTask.findMany({
+      visitsOnly || (!clinical && user.role !== 'RECEPTIONIST') ? [] : prisma.followUpTask.findMany({
         where: { patientId: patient.id, clinicId: user.clinicId },
-        orderBy: { dueDate: 'desc' },
+        orderBy: [{ dueDate: 'desc' }, { id: 'desc' }],
         take: 20,
       }),
-      prisma.clinicalAlert.findMany({
+      visitsOnly ? [] : prisma.clinicalAlert.findMany({
         where: { patientId: patient.id, clinicId: user.clinicId },
         orderBy: { createdAt: 'desc' },
         take: 20,
       }),
-      clinical && !after ? prisma.vital.findFirst({
+      clinical && !after && !visitsOnly ? prisma.vital.findFirst({
         where: { visit: { patientId: patient.id, clinicId: user.clinicId } },
         orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }],
         select: {
@@ -271,6 +282,7 @@ router.get(
         queue: visit.queue,
         diagnosis: clinical ? visit.consultation?.diagnosis ?? null : null,
         consultationStatus: clinical ? visit.consultation?.status ?? null : null,
+        latestVital: clinical ? visit.vitals?.[0] ?? null : null,
         prescriptions: user.role === 'LAB' ? [] : visit.prescriptions,
       })),
       documents,

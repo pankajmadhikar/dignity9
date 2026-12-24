@@ -187,13 +187,13 @@ router.put(
 
 router.post(
   '/visits/:id/vitals',
-  requireRole('DOCTOR'),
+  requireRole('DOCTOR', 'RECEPTIONIST', 'ADMIN'),
   wrap(async (req, res) => {
     const user = authed(req);
-    const body = parse(vitalBody, req.body);
+    const body = parse(vitalBody.extend({ patientId: z.string().min(1).optional() }), req.body);
     const error = vitalError(body);
     if (error) throw new HttpError(400, error);
-    const { temperatureF, source, ...measurements } = body;
+    const { temperatureF, source, patientId, ...measurements } = body;
     const readings = [body.systolic, body.diastolic, body.pulse, body.weightKg, body.heightCm, body.glucose, body.spo2, temperatureF];
     if (readings.every((value) => value == null)) throw new HttpError(400, 'Enter at least one measurement');
     const vital = await prisma.$transaction(async (tx) => {
@@ -202,8 +202,13 @@ router.post(
         include: { queue: true },
       });
       if (!visit) throw new HttpError(404, 'Visit not found');
-      if (visit.doctorId !== user.id || visit.queue?.status !== 'IN_CONSULTATION') {
-        throw new HttpError(409, 'Start this consultation before recording vitals');
+      if (patientId && visit.patientId !== patientId) throw new HttpError(409, 'The visit does not belong to the selected patient');
+      if (user.role === 'DOCTOR') {
+        if (visit.doctorId !== user.id || visit.queue?.status !== 'IN_CONSULTATION') {
+          throw new HttpError(409, 'Start this consultation before recording vitals');
+        }
+      } else if (!patientId || !visit.queue || !['REGISTERED', 'WAITING', 'CALLED'].includes(visit.queue.status)) {
+        throw new HttpError(409, 'Choose this patient’s waiting or called visit before recording vitals');
       }
       const created = await tx.vital.create({
         data: {

@@ -1,0 +1,7 @@
+# 05 — Laboratory workflow
+
+The worklist filters by patient name, complete mobile or standard patient code, visit ID or test name. It lists open orders and reviewed history separately and pages results by creation time and ID. The patient chart can open the worklist scoped to that patient. Rows show the patient code and visit time so staff can distinguish separate orders for the same patient.
+
+[LabsPage.tsx](../../apps/web/src/features/laboratory/LabsPage.tsx) validates the selected file locally, shows upload percentage and confirmation, and preserves the selected file after failure. The [lab API](../../apps/api/src/modules/laboratory/routes.ts) still enforces the 10 MiB limit, allowed PDF/PNG/JPEG/WebP media types and matching file signatures. It validates the submitted patient and visit IDs against the order. Server storage and database links remain authoritative. Users should verify that the contents of the chosen file match the named patient; the app does not extract clinical identity from uploads.
+
+Tests covered a mismatched patient, oversize or signature-invalid files, PDF and PNG uploads, retry, individual review, clinic isolation, reception release only after review, and a 51-order scoped pagination case. No laboratory permission to edit an issued prescription was added. Signature checks are not malware scanning; target private-object configuration and scanning remain pilot prerequisites.

@@ -22,11 +22,18 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const socket: Socket = io({ withCredentials: true, transports: ['websocket', 'polling'] });
     const notify = () => listeners.current.forEach((listener) => listener());
-    socket.on('connect', () => setConnected(true));
+    socket.on('connect', () => {
+      setConnected(true);
+      notify();
+    });
     socket.on('disconnect', () => setConnected(false));
     socket.on('queue:updated', notify);
-    const poll = window.setInterval(notify, 15000);
-    const goOnline = () => setOnline(true);
+    const poll = window.setInterval(() => { if (navigator.onLine) notify(); }, 15000);
+    const goOnline = () => {
+      setOnline(true);
+      setConnected(socket.connected);
+      notify();
+    };
     const goOffline = () => {
       setOnline(false);
       setConnected(false);

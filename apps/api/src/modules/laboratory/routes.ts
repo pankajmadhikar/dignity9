@@ -1,12 +1,14 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { audit, clientIp, HttpError, prisma } from '../../lib';
+import { audit, clientIp, emitQueue, HttpError, prisma } from '../../lib';
 import { authed, parse, requireAuth, requireRole, wrap } from '../../middleware/auth';
 import { consultationBody } from '../../utils/schemas';
 import { sendStoredFile } from '../patients/routes';
 import { storeUpload, upload } from '../documents/upload';
 import { assertDoctorOwns } from '../consultations/shared';
 import { hashBytes } from '../../integrations/storage';
+import type { Prisma } from '@prisma/client';
+import { normalizeMobile } from '../../utils/domain';
 
 const router = Router();
 router.use(requireAuth);
@@ -16,20 +18,44 @@ router.get(
   requireRole('DOCTOR', 'LAB', 'ADMIN', 'RECEPTIONIST'),
   wrap(async (req, res) => {
     const user = authed(req);
+    const { q, view, after, patientId } = parse(z.object({
+      q: z.string().trim().max(120).optional(),
+      view: z.enum(['open', 'reviewed']).default('open'),
+      after: z.string().min(1).max(80).optional(),
+      patientId: z.string().min(1).max(80).optional(),
+    }), req.query);
+    const text = q?.replace(/[\\%_]/g, '\\$&');
+    const contains = text ? { contains: text, mode: 'insensitive' as const } : undefined;
+    const mobile = q && /^\+?[\d ()-]+$/.test(q) ? normalizeMobile(q) : null;
+    const patientCode = /^DG-\d{5,}$/i.test(q ?? '') ? q?.toUpperCase() : undefined;
+    const where: Prisma.LabOrderWhereInput = {
+      clinicId: user.clinicId,
+      patientId,
+      status: view === 'reviewed' ? 'REVIEWED' : { notIn: ['CANCELLED', 'REVIEWED'] },
+      ...(mobile || patientCode ? { patient: mobile ? { mobile } : { patientCode } } : contains ? {
+        OR: [{ testName: contains }, { visitId: q }, { patient: { fullName: contains } }, { patient: { patientCode: contains } }],
+      } : {}),
+    };
+    if (after && !await prisma.labOrder.findFirst({ where: { id: after, clinicId: user.clinicId, patientId }, select: { id: true } })) {
+      throw new HttpError(400, 'Invalid laboratory page');
+    }
     const orders = await prisma.labOrder.findMany({
-      where: { clinicId: user.clinicId, status: { notIn: ['CANCELLED', 'REVIEWED'] } },
-      orderBy: { createdAt: 'desc' },
-      take: 50,
+      where,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 51,
+      ...(after ? { cursor: { id: after }, skip: 1 } : {}),
       include: {
         patient: { select: { id: true, fullName: true, patientCode: true, sex: true, ageYears: true, dateOfBirth: true } },
         reports: {
+          orderBy: [{ reportedAt: 'desc' }, { id: 'desc' }],
           omit: { storageKey: true, contentHash: true, reviewNote: user.role === 'RECEPTIONIST', notes: user.role === 'RECEPTIONIST' },
           include: { uploadedBy: { select: { name: true } } },
         },
         doctor: { select: { id: true, name: true } },
+        visit: { select: { createdAt: true } },
       },
     });
-    res.json({ orders });
+    res.json({ orders: orders.slice(0, 50), nextAfter: orders.length > 50 ? orders[49].id : null });
   }),
 );
 
@@ -69,6 +95,7 @@ router.post(
       });
       return orders;
     }, { isolationLevel: 'Serializable' });
+    if (created.length) emitQueue(req.app, user.clinicId);
     res.status(201).json({ orders: created });
   }),
 );
@@ -85,6 +112,11 @@ router.post(
       where: { id: req.params.id, clinicId: user.clinicId },
     });
     if (!order) throw new HttpError(404, 'Lab order not found');
+    const target = parse(z.object({ patientId: z.string().optional(), visitId: z.string().optional() }), req.body);
+    if ((target.patientId !== undefined && target.patientId !== order.patientId)
+      || (target.visitId !== undefined && target.visitId !== order.visitId)) {
+      throw new HttpError(409, 'The report does not match the selected patient and visit');
+    }
     if (order.status === 'CANCELLED') throw new HttpError(400, 'This order is cancelled');
     const contentHash = hashBytes(file.buffer);
     const report = await storeUpload(file, (storageKey) => prisma.$transaction(async (tx) => {
@@ -119,6 +151,7 @@ router.post(
       });
       return created;
     }, { isolationLevel: 'Serializable' }));
+    emitQueue(req.app, user.clinicId);
     res.status(201).json({ report });
   }),
 );
@@ -181,6 +214,7 @@ router.post(
       });
       return reviewed;
     }, { isolationLevel: 'Serializable' });
+    emitQueue(req.app, user.clinicId);
     res.json({ report: updated });
   }),
 );

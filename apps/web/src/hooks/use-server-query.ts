@@ -7,10 +7,12 @@ export function useServerQuery<T>(key: QueryKey, path: string, enabled = true) {
   const { subscribe } = useRealtime();
   const query = useQuery({
     queryKey: key,
-    queryFn: () => api<T>(path),
+    queryFn: ({ signal }) => api<T>(path, { signal }),
     enabled,
   });
   const { refetch } = query;
-  useEffect(() => subscribe(() => void refetch()), [subscribe, refetch]);
+  useEffect(() => {
+    if (enabled) return subscribe(() => void refetch({ cancelRefetch: false }));
+  }, [enabled, subscribe, refetch]);
   return query;
 }

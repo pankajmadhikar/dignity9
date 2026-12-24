@@ -220,6 +220,7 @@ router.patch(
         priorityReason: z.string().trim().max(300).optional().nullable(),
         statusNote: z.string().trim().max(300).optional().nullable(),
         reason: z.string().trim().min(3, 'Add a short reason for this queue change'),
+        expectedUpdatedAt: z.string().datetime().optional(),
       }),
       req.body,
     );
@@ -229,6 +230,9 @@ router.patch(
         include: { visit: true },
       });
       if (!entry) throw new HttpError(404, 'Queue entry not found');
+      if (body.expectedUpdatedAt && body.expectedUpdatedAt !== entry.updatedAt.toISOString()) {
+        throw new HttpError(409, 'The queue entry changed. Check the latest status before making another change.');
+      }
       if (entry.status === 'COMPLETED') throw new HttpError(400, 'This visit is already complete');
       const priority = body.priority ?? entry.priority;
       const priorityReason = body.priorityReason === undefined ? entry.priorityReason : body.priorityReason;
@@ -284,6 +288,7 @@ router.post(
       z.object({
         direction: z.enum(['up', 'down']),
         reason: z.string().trim().min(3, 'Add a short reason for the queue change'),
+        expectedUpdatedAt: z.string().datetime().optional(),
       }),
       req.body,
     );
@@ -292,6 +297,9 @@ router.post(
         where: { id: req.params.id, clinicId: user.clinicId, status: { in: ['REGISTERED', 'WAITING', 'CALLED'] } },
       });
       if (!entry) throw new HttpError(404, 'Only a waiting patient can be reordered');
+      if (body.expectedUpdatedAt && body.expectedUpdatedAt !== entry.updatedAt.toISOString()) {
+        throw new HttpError(409, 'The queue entry moved. Check the latest queue before moving it again.');
+      }
       const entries = presentQueue(await tx.queueEntry.findMany({
         where: {
           clinicId: user.clinicId,

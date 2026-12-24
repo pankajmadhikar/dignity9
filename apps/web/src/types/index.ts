@@ -59,6 +59,7 @@ export type Vital = {
 
 export type QueueEntry = {
   id: string;
+  updatedAt: string;
   tokenNumber: number;
   status: string;
   priority: 'EMERGENCY' | 'NORMAL';
@@ -131,6 +132,8 @@ export type LabReport = {
 
 export type LabOrder = {
   id: string;
+  patientId: string;
+  visitId: string;
   testName: string;
   status: string;
   notes?: string | null;

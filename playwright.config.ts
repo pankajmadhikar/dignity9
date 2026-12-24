@@ -9,6 +9,7 @@ export default defineConfig({
   },
   webServer: {
     command: 'npm run dev',
+    env: { NODE_ENV: 'test' },
     url: 'http://localhost:5173',
     reuseExistingServer: true,
     timeout: 120_000,

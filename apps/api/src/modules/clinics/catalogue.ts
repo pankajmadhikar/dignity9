@@ -48,7 +48,7 @@ router.put('/catalogue/:kind', requireAuth, requireRole('DOCTOR', 'ADMIN'), wrap
   res.status(204).end();
 }));
 
-router.get('/prescription-templates', requireAuth, requireRole('DOCTOR'), wrap(async (req, res) => {
+router.get('/prescription-templates', requireAuth, requireRole('DOCTOR', 'ADMIN'), wrap(async (req, res) => {
   const user = authed(req);
   const templates = await prisma.prescriptionTemplate.findMany({
     where: { clinicId: user.clinicId },
@@ -87,7 +87,7 @@ router.post('/prescription-templates', requireAuth, requireRole('DOCTOR'), wrap(
   res.status(201).json({ template });
 }));
 
-router.delete('/prescription-templates/:id', requireAuth, requireRole('DOCTOR'), wrap(async (req, res) => {
+router.delete('/prescription-templates/:id', requireAuth, requireRole('DOCTOR', 'ADMIN'), wrap(async (req, res) => {
   const user = authed(req);
   await prisma.$transaction(async (tx) => {
     const removed = await tx.prescriptionTemplate.deleteMany({ where: { id: req.params.id, clinicId: user.clinicId } });

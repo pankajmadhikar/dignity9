@@ -5,6 +5,7 @@ import { useAuth } from '@/features/auth/auth-context';
 import { formatWhen } from '@/lib/format';
 import { Banner, Button, Card, Field, Select, TextInput } from '@/components/ui';
 import { CatalogueEditor } from './CatalogueEditor';
+import { PrescriptionTemplates } from '@/features/consultations/PrescriptionTemplates';
 
 type Analytics = {
   visits: { today: number; week: number; month: number };
@@ -21,6 +22,7 @@ type Staff = {
   email: string;
   role: string;
   specialty: string | null;
+  registrationNo: string | null;
   isActive: boolean;
 };
 
@@ -35,6 +37,7 @@ type Rule = {
 };
 
 type Audit = { id: string; action: string; entityType: string; createdAt: string; userId: string | null };
+const emptyAccount = { name: '', email: '', password: '', role: 'RECEPTIONIST', specialty: '', registrationNo: '' };
 
 export function AdminPage() {
   const { user, clinic, refresh } = useAuth();
@@ -52,8 +55,32 @@ export function AdminPage() {
   const [staff, setStaff] = useState<Staff[]>([]);
   const [rules, setRules] = useState<Rule[]>([]);
   const [error, setError] = useState('');
+  const [staffError, setStaffError] = useState('');
+  const [staffNotice, setStaffNotice] = useState('');
+  const [staffBusy, setStaffBusy] = useState(false);
+  const [editingStaff, setEditingStaff] = useState<Staff | null>(null);
   const [clinicForm, setClinicForm] = useState({ name: '', address: '', phone: '', email: '', registrationNo: '' });
-  const [account, setAccount] = useState({ name: '', email: '', password: '', role: 'RECEPTIONIST', specialty: '', registrationNo: '' });
+  const [account, setAccount] = useState(emptyAccount);
+
+  async function saveStaff(member: Staff | null, values: object) {
+    if (staffBusy) return;
+    setStaffBusy(true);
+    setStaffError('');
+    setStaffNotice('');
+    try {
+      await api(member ? `/api/users/${member.id}` : '/api/users', {
+        method: member ? 'PATCH' : 'POST', body: JSON.stringify(values),
+      });
+      setStaffNotice(member ? `Updated ${member.name}.` : 'Staff account created.');
+      setEditingStaff(null);
+      setAccount(emptyAccount);
+      await staffQuery.refetch();
+    } catch (err) {
+      setStaffError(err instanceof Error ? err.message : 'Could not save the staff account');
+    } finally {
+      setStaffBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (clinic) {
@@ -170,25 +197,36 @@ export function AdminPage() {
         </Button>
       </Card>
       <CatalogueEditor />
+      {isAdmin && <Card className="space-y-3 p-5">
+        <h2 className="font-serif text-2xl">Clinic configuration</h2>
+        <PrescriptionTemplates items={[]} occupied={0} />
+        <p className="text-sm text-slate-600">Doctors author templates. Administrators can review or remove them from the clinic library.</p>
+        <p className="text-sm text-slate-600">Registration uses standard fields: name, mobile and age or birth date are required. Contact details, history and messaging consent are optional.</p>
+      </Card>}
 
       {isAdmin && (
         <Card className="p-5">
           <h2 className="font-serif text-2xl">Staff</h2>
+          {staffQuery.isPending && <p role="status">Loading staff…</p>}
+          {(staffQuery.isError || staffError) && <Banner>{staffError || staffQuery.error?.message}</Banner>}
+          {staffNotice && <Banner tone="info">{staffNotice}</Banner>}
+          {editingStaff && <p className="text-sm">Editing {editingStaff.name}</p>}
           <form
-            className="mt-3 grid gap-3 sm:grid-cols-2"
-            onSubmit={async (event) => {
+            className="mt-3"
+            onSubmit={(event) => {
               event.preventDefault();
-              await api('/api/users', { method: 'POST', body: JSON.stringify(account) });
-              const fresh = await api<{ users: Staff[] }>('/api/users');
-              setStaff(fresh.users);
-              setAccount({ ...account, name: '', email: '', password: '', registrationNo: '' });
+              void saveStaff(editingStaff, {
+                ...account, email: editingStaff ? undefined : account.email, password: account.password || undefined,
+                specialty: account.specialty.trim() || null, registrationNo: account.registrationNo.trim() || null,
+              });
             }}
           >
+            <fieldset className="grid min-w-0 gap-3 sm:grid-cols-2" disabled={staffBusy}>
             <Field label="Name"><TextInput value={account.name} onChange={(event) => setAccount({ ...account, name: event.target.value })} required /></Field>
-            <Field label="Email"><TextInput type="email" value={account.email} onChange={(event) => setAccount({ ...account, email: event.target.value })} required /></Field>
-            <Field label="Initial password"><TextInput type="password" autoComplete="new-password" minLength={8} value={account.password} onChange={(event) => setAccount({ ...account, password: event.target.value })} required /></Field>
+            <Field label="Email"><TextInput type="email" value={account.email} readOnly={Boolean(editingStaff)} onChange={(event) => setAccount({ ...account, email: event.target.value })} required /></Field>
+            <Field label={editingStaff ? 'Reset password (optional)' : 'Initial password'}><TextInput type="password" autoComplete="new-password" minLength={8} value={account.password} onChange={(event) => setAccount({ ...account, password: event.target.value })} required={!editingStaff} /></Field>
             <Field label="Role">
-              <Select value={account.role} onChange={(event) => setAccount({ ...account, role: event.target.value })}>
+              <Select value={account.role} disabled={editingStaff?.id === user?.id} onChange={(event) => setAccount({ ...account, role: event.target.value })}>
                 <option value="RECEPTIONIST">Receptionist</option>
                 <option value="DOCTOR">Doctor</option>
                 <option value="LAB">Laboratory</option>
@@ -197,7 +235,10 @@ export function AdminPage() {
             </Field>
             <Field label="Specialty"><TextInput value={account.specialty} onChange={(event) => setAccount({ ...account, specialty: event.target.value })} /></Field>
             {account.role === 'DOCTOR' && <Field label="Doctor registration number"><TextInput value={account.registrationNo} onChange={(event) => setAccount({ ...account, registrationNo: event.target.value })} /></Field>}
-            <div className="flex items-end"><Button>Add staff</Button></div>
+            <div className="flex flex-wrap items-end gap-2"><Button>{staffBusy ? 'Saving…' : editingStaff ? 'Save staff changes' : 'Add staff'}</Button>
+              {editingStaff && <Button type="button" variant="ghost" onClick={() => { setEditingStaff(null); setAccount(emptyAccount); }}>Cancel editing</Button>}
+            </div>
+            </fieldset>
           </form>
           <ul className="mt-4 divide-y divide-line">
             {staff.map((member) => (
@@ -206,18 +247,24 @@ export function AdminPage() {
                   <span className="font-medium">{member.name}</span>
                   <span className="text-slate-500"> · {member.role.toLowerCase()} · {member.email} {member.isActive ? '' : '· inactive'}</span>
                 </span>
-                {member.id !== user?.id && (
+                <div className="flex flex-wrap gap-1">
+                  <Button variant="secondary" disabled={staffBusy} aria-label={`Edit ${member.name}`} onClick={() => {
+                    setEditingStaff(member);
+                    setStaffError('');
+                    setStaffNotice('');
+                    setAccount({ name: member.name, email: member.email, role: member.role, specialty: member.specialty ?? '',
+                      registrationNo: member.registrationNo ?? '', password: '' });
+                  }}>Edit</Button>
+                  {member.id !== user?.id && (
                   <Button
                     variant="ghost"
-                    onClick={async () => {
-                      await api(`/api/users/${member.id}`, { method: 'PATCH', body: JSON.stringify({ isActive: !member.isActive }) });
-                      const fresh = await api<{ users: Staff[] }>('/api/users');
-                      setStaff(fresh.users);
-                    }}
+                    disabled={staffBusy || Boolean(editingStaff)}
+                    onClick={() => void saveStaff(member, { isActive: !member.isActive })}
                   >
                     {member.isActive ? 'Deactivate' : 'Activate'}
                   </Button>
                 )}
+                </div>
               </li>
             ))}
           </ul>

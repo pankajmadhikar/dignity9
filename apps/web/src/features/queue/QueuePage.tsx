@@ -1,13 +1,14 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { api } from '@/services/api';
+import { api, ApiError } from '@/services/api';
 import { useAuth } from '@/features/auth/auth-context';
 import { useServerQuery } from '@/hooks/use-server-query';
+import { useRealtime } from './realtime';
 import { formatDay, formatMobile, patientLine, statusLabel, todayYmd, tokenLabel, vitalSummary, waitLabel } from '@/lib/format';
 import type { Patient, QueueEntry } from '@/types';
 import { PatientForm } from '@/components/forms/PatientForm';
-import { Badge, Banner, Button, Card, Field, TextArea, TextInput } from '@/components/ui';
+import { Badge, Banner, Button, Card, Field, Modal, TextArea, TextInput } from '@/components/ui';
 
 type VitalsForm = {
   systolic: string;
@@ -16,7 +17,6 @@ type VitalsForm = {
   spo2: string;
   temperatureF: string;
   glucose: string;
-  glucoseType: string;
   weightKg: string;
   heightCm: string;
   source: 'STAFF' | 'PATIENT';
@@ -29,7 +29,6 @@ const blankVitals: VitalsForm = {
   spo2: '',
   temperatureF: '',
   glucose: '',
-  glucoseType: '',
   weightKg: '',
   heightCm: '',
   source: 'STAFF',
@@ -37,6 +36,7 @@ const blankVitals: VitalsForm = {
 
 export function QueuePage() {
   const { user } = useAuth();
+  const { online, connected } = useRealtime();
   const queryClient = useQueryClient();
   const [visitDate, setVisitDate] = useState(todayYmd);
   const [datePinned, setDatePinned] = useState(false);
@@ -54,11 +54,17 @@ export function QueuePage() {
   const [emergency, setEmergency] = useState(false);
   const [reason, setReason] = useState('');
   const [registering, setRegistering] = useState(false);
+  const [registrationPending, setRegistrationPending] = useState(false);
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Date.now());
-  const [action, setAction] = useState<{ id: string; kind: string } | null>(null);
+  const [action, setAction] = useState<{ entry: QueueEntry; kind: string } | null>(null);
   const [actionReason, setActionReason] = useState('');
+  const [repeat, setRepeat] = useState<QueueEntry | null>(null);
+  const [repeatValues, setRepeatValues] = useState<VitalsForm>(blankVitals);
+  const [repeatError, setRepeatError] = useState('');
+  const queueStale = !online || queueQuery.isError || !queueQuery.data;
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -78,10 +84,6 @@ export function QueuePage() {
     setVisitDate(todayYmd());
     setDatePinned(false);
   }
-
-  useEffect(() => {
-    if (queueQuery.error) setError(queueQuery.error.message);
-  }, [queueQuery.error]);
 
   useEffect(() => {
     const request = new AbortController();
@@ -126,12 +128,11 @@ export function QueuePage() {
   const done = entries.filter((entry) => ['COMPLETED', 'CANCELLED', 'NO_SHOW'].includes(entry.status));
 
   async function addToQueue() {
-    if (!selected || busy) return;
+    if (!selected || busy || !online || complaint.trim().length < 3) return;
     setBusy(true);
     setError('');
-    const number = (value: string) => (value.trim() === '' ? null : Number(value));
     try {
-      await api('/api/queue', {
+      const { entry } = await api<{ entry: QueueEntry }>('/api/queue', {
         method: 'POST',
         body: JSON.stringify({
           patientId: selected.id,
@@ -139,23 +140,12 @@ export function QueuePage() {
           visitDate,
           priority: emergency ? 'EMERGENCY' : 'NORMAL',
           priorityReason: emergency ? reason : null,
-          vitals: {
-            systolic: number(vitals.systolic),
-            diastolic: number(vitals.diastolic),
-            pulse: number(vitals.pulse),
-            spo2: number(vitals.spo2),
-            temperatureF: number(vitals.temperatureF),
-            glucose: number(vitals.glucose),
-            glucoseType: vitals.glucoseType || null,
-            weightKg: number(vitals.weightKg),
-            heightCm: number(vitals.heightCm),
-            source: vitals.source,
-          },
+          vitals: readings(vitals),
         }),
       });
       selectPatient(null);
       setQuery('');
-      useToday();
+      setNotice(`${selected.fullName} checked in · ${tokenLabel(entry.tokenNumber)} · ${formatDay(visitDate)}`);
       await queryClient.invalidateQueries({ queryKey: ['queue'] });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not add the patient');
@@ -165,24 +155,26 @@ export function QueuePage() {
   }
 
   async function runAction() {
-    if (!action || actionReason.trim().length < 3) return;
+    if (!action || busy || queueStale || actionReason.trim().length < 3) return;
     setBusy(true);
     setError('');
+    const path = `/api/queue/${action.entry.id}`;
+    const change = { reason: actionReason, expectedUpdatedAt: action.entry.updatedAt };
     try {
       if (action.kind === 'up' || action.kind === 'down') {
-        await api(`/api/queue/${action.id}/reorder`, {
+        await api(`${path}/reorder`, {
           method: 'POST',
-          body: JSON.stringify({ direction: action.kind, reason: actionReason }),
+          body: JSON.stringify({ ...change, direction: action.kind }),
         });
       } else if (action.kind === 'emergency') {
-        await api(`/api/queue/${action.id}`, {
+        await api(path, {
           method: 'PATCH',
-          body: JSON.stringify({ priority: 'EMERGENCY', priorityReason: actionReason, reason: actionReason }),
+          body: JSON.stringify({ ...change, priority: 'EMERGENCY', priorityReason: actionReason }),
         });
       } else {
-        await api(`/api/queue/${action.id}`, {
+        await api(path, {
           method: 'PATCH',
-          body: JSON.stringify({ status: action.kind, reason: actionReason }),
+          body: JSON.stringify({ ...change, status: action.kind }),
         });
       }
       setAction(null);
@@ -190,20 +182,22 @@ export function QueuePage() {
       await queryClient.invalidateQueries({ queryKey: ['queue'] });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update the queue');
+      if (err instanceof ApiError && err.status === 409) setAction(null);
+      await queueQuery.refetch();
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div className="grid items-start gap-5 xl:grid-cols-[420px_1fr]">
-      <Card className="p-4">
+    <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[420px_minmax(0,1fr)]">
+      <Card className="min-w-0 p-4">
         <div className="flex items-center justify-between gap-3">
           <div>
             <h2 className="font-serif text-2xl">Desk</h2>
             <p className="text-sm text-slate-500">{datePinned ? formatDay(visitDate) : `Today, ${formatDay(todayYmd())}`}</p>
           </div>
-          <Button variant="secondary" disabled={busy} onClick={() => {
+          <Button variant="secondary" disabled={busy || (registering && registrationPending)} onClick={() => {
             selectPatient(null);
             setRegistering((value) => !value);
           }}>
@@ -222,8 +216,11 @@ export function QueuePage() {
           <div className="mt-4">
             <PatientForm
               canEditHistory={user?.role === 'DOCTOR' || user?.role === 'ADMIN'}
-              initial={/^\+?\d/.test(query) ? { mobile: query } : { fullName: query }}
+              initial={/^\+?[\d ()-]+$/.test(query) ? { mobile: query } : { fullName: query }}
+              onPendingChange={setRegistrationPending}
+              onCancel={() => { setRegistering(false); setRegistrationPending(false); }}
               onSaved={(patient) => {
+                setNotice(`${patient.fullName} registered · ${patient.patientCode}`);
                 selectPatient(patient);
                 setRegistering(false);
                 setQuery('');
@@ -242,6 +239,7 @@ export function QueuePage() {
               aria-controls={canChooseResult ? 'desk-patient-results' : undefined}
               aria-activedescendant={canChooseResult && resultIndex >= 0 ? `desk-patient-${resultIndex}` : undefined}
               placeholder="Name, mobile, or patient ID"
+              maxLength={120}
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
@@ -288,11 +286,12 @@ export function QueuePage() {
               </ul>
             )}
             {!selected && searched === query.trim() && searchError && <Banner>{searchError}</Banner>}
+            {!selected && !searchError && query.trim().length >= 2 && searched !== query.trim() && <p role="status" className="text-sm text-slate-500">Looking up patients…</p>}
             {!selected && searched === query.trim() && query.trim().length >= 2 && results.length === 0 && !searchError && (
               <p className="text-sm text-slate-500">No matching record. Register a new patient instead of guessing.</p>
             )}
             {selected && (
-              <div className="space-y-3">
+              <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void addToQueue(); }}>
                 <div className="rounded-xl bg-teal-soft px-3 py-2">
                   <div className="font-medium">{selected.fullName}</div>
                   <div className="text-xs text-teal-dark">
@@ -304,68 +303,38 @@ export function QueuePage() {
                   </Link>
                 </div>
                 <Field label="Reason for visit">
-                  <TextArea value={complaint} onChange={(event) => setComplaint(event.target.value)} placeholder="Headache since morning" />
+                  <TextArea value={complaint} maxLength={500} onChange={(event) => setComplaint(event.target.value)} placeholder="Reason reported at check-in" />
                 </Field>
-                <div className="grid grid-cols-2 gap-2">
-                  <Field label="BP systolic">
-                    <TextInput inputMode="numeric" value={vitals.systolic} onChange={(event) => setVitals((current) => ({ ...current, systolic: event.target.value }))} />
-                  </Field>
-                  <Field label="BP diastolic">
-                    <TextInput inputMode="numeric" value={vitals.diastolic} onChange={(event) => setVitals((current) => ({ ...current, diastolic: event.target.value }))} />
-                  </Field>
-                  <Field label="Pulse">
-                    <TextInput inputMode="numeric" value={vitals.pulse} onChange={(event) => setVitals((current) => ({ ...current, pulse: event.target.value }))} />
-                  </Field>
-                  <Field label="Temp °F">
-                    <TextInput inputMode="decimal" value={vitals.temperatureF} onChange={(event) => setVitals((current) => ({ ...current, temperatureF: event.target.value }))} />
-                  </Field>
-                </div>
-                <details className="rounded-xl border border-line bg-white px-3 py-2 text-sm">
-                  <summary className="cursor-pointer font-medium">More readings</summary>
-                  <div className="mt-3 grid grid-cols-2 gap-2">
-                    <Field label="SpO₂ %">
-                      <TextInput inputMode="decimal" value={vitals.spo2} onChange={(event) => setVitals((current) => ({ ...current, spo2: event.target.value }))} />
-                    </Field>
-                    <Field label="Glucose mg/dL">
-                      <TextInput inputMode="decimal" value={vitals.glucose} onChange={(event) => setVitals((current) => ({ ...current, glucose: event.target.value }))} />
-                    </Field>
-                    <Field label="Weight kg">
-                      <TextInput inputMode="decimal" value={vitals.weightKg} onChange={(event) => setVitals((current) => ({ ...current, weightKg: event.target.value }))} />
-                    </Field>
-                    <Field label="Height cm">
-                      <TextInput inputMode="decimal" value={vitals.heightCm} onChange={(event) => setVitals((current) => ({ ...current, heightCm: event.target.value }))} />
-                    </Field>
-                  </div>
-                  <label className="mt-3 flex items-center gap-2">
-                    <input type="checkbox" checked={vitals.source === 'PATIENT'} onChange={(event) => setVitals((current) => ({ ...current, source: event.target.checked ? 'PATIENT' : 'STAFF' }))} />
-                    Patient reported these readings
-                  </label>
-                </details>
+                <VitalInputs values={vitals} onChange={setVitals} />
                 <label className="flex items-center gap-2 text-sm">
                   <input type="checkbox" checked={emergency} onChange={(event) => setEmergency(event.target.checked)} />
                   Emergency priority
                 </label>
                 {emergency && (
                   <Field label="Why this is an emergency">
-                    <TextInput value={reason} onChange={(event) => setReason(event.target.value)} />
+                    <TextInput required maxLength={300} value={reason} onChange={(event) => setReason(event.target.value)} />
                   </Field>
                 )}
                 <div className="flex gap-2">
-                  <Button disabled={busy || complaint.trim().length < 3} onClick={() => void addToQueue()}>
+                  <Button disabled={busy || !online || complaint.trim().length < 3}>
                     {datePinned ? 'Add for this date' : 'Add for today'}
                   </Button>
-                  <Button variant="ghost" disabled={busy} onClick={() => selectPatient(null)}>
+                  <Button type="button" variant="ghost" disabled={busy} onClick={() => selectPatient(null)}>
                     Clear
                   </Button>
                 </div>
-              </div>
+              </form>
             )}
           </div>
         )}
         {error && <div className="mt-3"><Banner>{error}</Banner></div>}
+        {notice && <div className="mt-3"><Banner tone="info">{notice}</Banner></div>}
       </Card>
 
       <div className="space-y-3">
+        {queueQuery.isPending && <p role="status">Loading queue…</p>}
+        {(!online || queueQuery.isError) && <Banner>Queue data may be out of date. Changes resume after reconnection and a successful refresh.</Banner>}
+        {online && !connected && <p role="status" className="text-sm text-slate-600">Live connection unavailable. Checking the queue periodically.</p>}
         <div className="flex items-end justify-between">
           <div>
             <h2 className="font-serif text-2xl">{datePinned ? 'Selected day' : 'Today’s list'}</h2>
@@ -373,13 +342,17 @@ export function QueuePage() {
           </div>
           {user?.role === 'DOCTOR' && (
             <Button
+              disabled={datePinned || queueStale || busy}
               onClick={async () => {
+                setBusy(true);
                 setError('');
                 try {
                   const result = await api<{ entry: QueueEntry }>('/api/queue/call-next', { method: 'POST' });
                   navigate(`/consult/${result.entry.visit.id}`);
                 } catch (err) {
                   setError(err instanceof Error ? err.message : 'No patient to call');
+                } finally {
+                  setBusy(false);
                 }
               }}
             >
@@ -387,45 +360,111 @@ export function QueuePage() {
             </Button>
           )}
         </div>
-        {open.length === 0 && <Card className="p-6 text-sm text-slate-500">No one is waiting. The next registration will appear here for the doctor without a refresh.</Card>}
-        {open.map((entry) => (
+        {queueQuery.isSuccess && open.length === 0 && <Card className="p-6 text-sm text-slate-500">No open visits for this date.</Card>}
+        {open.map((entry, index) => (
           <QueueRow
             key={entry.id}
             entry={entry}
             now={now}
-            canManage={user?.role !== 'LAB'}
+            position={index + 1}
+            canManage={!queueStale && !busy}
             isDoctor={user?.role === 'DOCTOR'}
             onAction={(kind) => {
-              setAction({ id: entry.id, kind });
+              setAction({ entry, kind });
               setActionReason('');
             }}
+            onVitals={!queueStale && !busy && !datePinned && user?.role !== 'DOCTOR' && ['REGISTERED', 'WAITING', 'CALLED'].includes(entry.status) ? () => {
+              setRepeat(entry);
+              setRepeatValues(blankVitals);
+              setRepeatError('');
+            } : undefined}
           />
         ))}
         {done.length > 0 && <h3 className="pt-2 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Closed visits</h3>}
         {done.map((entry) => (
-          <QueueRow key={entry.id} entry={entry} now={now} canManage={user?.role !== 'LAB'} isDoctor={user?.role === 'DOCTOR'} onAction={(kind) => {
-            setAction({ id: entry.id, kind });
+          <QueueRow key={entry.id} entry={entry} now={now} canManage={!queueStale && !busy} isDoctor={user?.role === 'DOCTOR'} onAction={(kind) => {
+            setAction({ entry, kind });
             setActionReason('');
           }} />
         ))}
         {action && (
-          <Card className="p-4">
+          <Modal title="Confirm queue change" onClose={() => { if (!busy) setAction(null); }}>
+            <p className="mb-3 text-sm">{action.entry.visit.patient.fullName} · {tokenLabel(action.entry.tokenNumber)} · {statusLabel(action.entry.status)}</p>
+            {error && <Banner>{error}</Banner>}
             <Field label="Reason for this queue change">
               <TextInput value={actionReason} onChange={(event) => setActionReason(event.target.value)} placeholder="At least a few words" />
             </Field>
             <div className="mt-3 flex gap-2">
-              <Button disabled={busy || actionReason.trim().length < 3} onClick={() => void runAction()}>
+              <Button disabled={busy || queueStale || actionReason.trim().length < 3} onClick={() => void runAction()}>
                 Confirm {statusLabel(action.kind)}
               </Button>
-              <Button variant="ghost" onClick={() => setAction(null)}>
+              <Button variant="ghost" disabled={busy} onClick={() => setAction(null)}>
                 Cancel
               </Button>
             </div>
-          </Card>
+          </Modal>
         )}
       </div>
+      {repeat && <Modal title="Record another reading" onClose={() => { if (!busy) setRepeat(null); }}>
+        <form className="space-y-3" onSubmit={async (event) => {
+          event.preventDefault();
+          if (busy || queueStale) return;
+          setBusy(true);
+          setRepeatError('');
+          try {
+            await api(`/api/visits/${repeat.visit.id}/vitals`, {
+              method: 'POST', body: JSON.stringify({ ...readings(repeatValues), patientId: repeat.visit.patient.id }),
+            });
+            setNotice(`New reading saved for ${repeat.visit.patient.fullName}. Previous readings retained.`);
+            setRepeat(null);
+            await Promise.all([queueQuery.refetch(), queryClient.invalidateQueries({ queryKey: ['patient', repeat.visit.patient.id] })]);
+          } catch (err) {
+            setRepeatError(err instanceof Error ? err.message : 'Could not save reading');
+          } finally {
+            setBusy(false);
+          }
+        }}>
+          <p className="text-sm">{repeat.visit.patient.fullName} · {repeat.visit.patient.patientCode} · {tokenLabel(repeat.tokenNumber)}</p>
+          <fieldset className="min-w-0 space-y-3" disabled={busy}>
+            <VitalInputs values={repeatValues} onChange={setRepeatValues} />
+            <Button disabled={queueStale}>Save new reading</Button>
+          </fieldset>
+          {repeatError && <Banner>{repeatError}</Banner>}
+        </form>
+      </Modal>}
     </div>
   );
+}
+
+const vitalFields = [
+  ['systolic', 'BP systolic (mmHg)', 50, 260, 1], ['diastolic', 'BP diastolic (mmHg)', 30, 180, 1],
+  ['pulse', 'Pulse (bpm)', 20, 250, 1], ['temperatureF', 'Temperature (°F)', 90, 110, 0.1],
+  ['spo2', 'SpO₂ (%)', 50, 100, 0.1], ['glucose', 'Glucose (mg/dL)', 20, 800, 0.1],
+  ['weightKg', 'Weight (kg)', 1, 400, 0.1], ['heightCm', 'Height (cm)', 30, 250, 0.1],
+] as const;
+
+function readings(values: VitalsForm) {
+  return { source: values.source, ...Object.fromEntries(vitalFields.map(([key]) => [key, values[key] === '' ? null : Number(values[key])])) };
+}
+
+function VitalInputs({ values, onChange }: { values: VitalsForm; onChange: (values: VitalsForm) => void }) {
+  const fields = vitalFields.map(([key, label, min, max, step]) => (
+    <Field key={key} label={label}>
+      <TextInput type="number" inputMode={step === 1 ? 'numeric' : 'decimal'} min={min} max={max} step={step === 1 ? step : 'any'}
+        value={values[key]} onChange={(event) => onChange({ ...values, [key]: event.target.value })} />
+    </Field>
+  ));
+  return <>
+    <div className="grid grid-cols-2 gap-2">{fields.slice(0, 4)}</div>
+    <details className="rounded-xl border border-line bg-white px-3 py-2 text-sm">
+      <summary className="cursor-pointer font-medium">More readings</summary>
+      <div className="mt-3 grid grid-cols-2 gap-2">{fields.slice(4)}</div>
+      <label className="mt-3 flex items-center gap-2">
+        <input type="checkbox" checked={values.source === 'PATIENT'} onChange={(event) => onChange({ ...values, source: event.target.checked ? 'PATIENT' : 'STAFF' })} />
+        Patient reported these readings
+      </label>
+    </details>
+  </>;
 }
 
 function QueueActions({ entry, onAction }: { entry: QueueEntry; onAction: (kind: string) => void }) {
@@ -439,8 +478,10 @@ function QueueActions({ entry, onAction }: { entry: QueueEntry; onAction: (kind:
   }
   return (
     <>
-      <Button variant="secondary" onClick={() => onAction('up')}>Up</Button>
-      <Button variant="secondary" onClick={() => onAction('down')}>Down</Button>
+      {['REGISTERED', 'WAITING', 'CALLED'].includes(entry.status) && <>
+        <Button variant="secondary" onClick={() => onAction('up')}>Up</Button>
+        <Button variant="secondary" onClick={() => onAction('down')}>Down</Button>
+      </>}
       {entry.priority !== 'EMERGENCY' && (
         <Button variant="danger" onClick={() => onAction('emergency')}>Emergency</Button>
       )}
@@ -459,16 +500,20 @@ function QueueRow({
   canManage,
   isDoctor,
   onAction,
+  position,
+  onVitals,
 }: {
   entry: QueueEntry;
   now: number;
   canManage: boolean;
   isDoctor: boolean;
   onAction: (kind: string) => void;
+  position?: number;
+  onVitals?: () => void;
 }) {
   const active = !['COMPLETED', 'CANCELLED', 'NO_SHOW'].includes(entry.status);
   return (
-    <Card className={`p-4 ${entry.priority === 'EMERGENCY' ? 'border-rose-300' : ''}`}>
+    <article aria-label={`Queue entry for ${entry.visit.patient.fullName}`} className={`rounded-xl border bg-card p-4 ${entry.priority === 'EMERGENCY' ? 'border-rose-300' : 'border-line'}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex gap-3">
           <div className="grid h-12 w-12 place-items-center rounded-xl bg-[#13242b] font-serif text-lg text-white">{tokenLabel(entry.tokenNumber)}</div>
@@ -485,7 +530,8 @@ function QueueRow({
             </div>
             <div className="mt-1 text-sm">{entry.visit.chiefComplaint}</div>
             <div className="text-xs text-slate-500">
-              {vitalSummary(entry.visit.vitals[0])} · waiting {waitLabel(entry.visit.createdAt, now)}
+              {position != null && <>Queue position {position} · </>}{vitalSummary(entry.visit.vitals[0])}
+              {['REGISTERED', 'WAITING'].includes(entry.status) && ` · waiting ${waitLabel(entry.visit.createdAt, now)}`}
               {entry.visit.doctor ? ` · ${entry.visit.doctor.name}` : ''}
             </div>
             {entry.priorityReason && <div className="text-xs text-rose-800">{entry.priorityReason}</div>}
@@ -499,12 +545,13 @@ function QueueRow({
               </Link>
             )}
             {canManage && <QueueActions entry={entry} onAction={onAction} />}
+            {onVitals && <Button variant="secondary" onClick={onVitals}>Record vitals</Button>}
           </div>
         )}
         {!active && canManage && entry.status !== 'COMPLETED' && (
           <Button variant="secondary" onClick={() => onAction('WAITING')}>Return to waiting</Button>
         )}
       </div>
-    </Card>
+    </article>
   );
 }

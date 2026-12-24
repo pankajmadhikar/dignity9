@@ -22,10 +22,16 @@ export function ConsultationHistory({ patientId, visitId, patientName, onClose, 
 }) {
   const [pages, setPages] = useState<string[]>([]);
   const after = pages.at(-1);
-  const history = useQuery({
-    queryKey: ['consultation-history', patientId, after],
-    queryFn: ({ signal }) => api<History>(`/api/patients/${patientId}${after ? `?visitAfter=${encodeURIComponent(after)}` : ''}`, { signal }),
+  const chart = useQuery({
+    queryKey: ['consultation-history', patientId],
+    queryFn: ({ signal }) => api<History>(`/api/patients/${patientId}`, { signal }),
   });
+  const older = useQuery({
+    queryKey: ['consultation-history', patientId, after],
+    enabled: Boolean(after),
+    queryFn: ({ signal }) => api<History>(`/api/patients/${patientId}?view=visits&visitAfter=${encodeURIComponent(after ?? '')}`, { signal }),
+  });
+  const history = after ? older : chart;
   const record = history.data;
   const visits = record?.visits.filter((visit) => visit.id !== visitId) ?? [];
   return (
@@ -38,7 +44,7 @@ export function ConsultationHistory({ patientId, visitId, patientName, onClose, 
         {history.isPending && <p role="status">Loading history…</p>}
         {history.isError && <Banner>{history.error.message}</Banner>}
         {record && <>
-          {!after && record.latestVital && <p>Latest recorded vitals: {vitalSummary(record.latestVital)} · {formatWhen(record.latestVital.recordedAt)}</p>}
+          {chart.data?.latestVital && <p>Latest recorded vitals: {vitalSummary(chart.data.latestVital)} · {formatWhen(chart.data.latestVital.recordedAt)}</p>}
           <section>
             <h3 className="font-serif text-xl">Visits and prescriptions</h3>
             <ul className="mt-2 divide-y divide-line">
@@ -68,7 +74,7 @@ export function ConsultationHistory({ patientId, visitId, patientName, onClose, 
           <details>
             <summary className="cursor-pointer font-medium">Lab requests and reviewed reports</summary>
             <ul className="mt-2 space-y-2">
-              {record.labOrders.map((order) => (
+              {(chart.data?.labOrders ?? []).map((order) => (
                 <li key={order.id}>
                   {order.testName} · {statusLabel(order.status)}
                   {order.reports.filter((report) => report.reviewedAt).map((report) => (
@@ -76,14 +82,14 @@ export function ConsultationHistory({ patientId, visitId, patientName, onClose, 
                   ))}
                 </li>
               ))}
-              {!record.labOrders.length && <li>No lab requests.</li>}
+              {!chart.data?.labOrders.length && <li>No lab requests.</li>}
             </ul>
           </details>
           <details>
             <summary className="cursor-pointer font-medium">Follow-ups</summary>
             <ul className="mt-2 space-y-2">
-              {record.followUps.map((task) => <li key={task.id}>{formatDay(task.dueDate)} · {statusLabel(task.status)}{task.instructions && ` · ${task.instructions}`}</li>)}
-              {!record.followUps.length && <li>No follow-ups.</li>}
+              {(chart.data?.followUps ?? []).map((task) => <li key={task.id}>{formatDay(task.dueDate)} · {statusLabel(task.status)}{task.instructions && ` · ${task.instructions}`}</li>)}
+              {!chart.data?.followUps.length && <li>No follow-ups.</li>}
             </ul>
           </details>
         </>}

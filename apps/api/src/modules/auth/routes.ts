@@ -17,6 +17,7 @@ import {
 import { authed, parse, requireAuth, wrap } from '../../middleware/auth';
 
 const router = Router();
+const stagingDemoEmails = new Set(['reception@dignity.test', 'doctor@dignity.test', 'lab@dignity.test']);
 
 const cookieOptions = {
   httpOnly: true,
@@ -90,6 +91,9 @@ router.post(
   requireAuth,
   wrap(async (req, res) => {
     const user = authed(req);
+    if (process.env.VERCEL === '1' && process.env.DIGNITY_VERCEL_STAGING === 'true' && stagingDemoEmails.has(user.email)) {
+      throw new HttpError(403, 'Shared staging accounts cannot change their password.');
+    }
     const body = parse(
       z.object({
         current: z.string().min(1, 'Enter the current password'),

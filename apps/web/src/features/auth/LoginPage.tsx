@@ -15,12 +15,17 @@ const schema = z.object({
 type LoginValues = z.infer<typeof schema>;
 
 const frontendPreview = import.meta.env.VITE_FRONTEND_ONLY_PREVIEW === 'true';
+const stagingDemo = import.meta.env.VITE_STAGING_DEMO_ACCOUNTS === 'true';
 const demoPassword = 'Clinic#2026';
+const displayedPassword = stagingDemo ? import.meta.env.VITE_STAGING_DEMO_PASSWORD : demoPassword;
 
-const pilots = [
+const stagingAccounts = [
   ['Reception', 'reception@dignity.test'],
   ['Doctor', 'doctor@dignity.test'],
   ['Lab', 'lab@dignity.test'],
+];
+const localAccounts = [
+  ...stagingAccounts,
   ['Admin', 'admin@dignity.test'],
 ];
 
@@ -82,16 +87,27 @@ export function LoginPage() {
               {form.formState.isSubmitting ? 'Signing in…' : 'Enter clinic'}
             </Button>
           </div>
-          {(import.meta.env.DEV || frontendPreview) && <div className="mt-8 rounded-2xl border border-line bg-card p-4 text-sm">
-            <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{frontendPreview ? 'Local demo accounts' : 'Pilot accounts'}</div>
+          {(import.meta.env.DEV || frontendPreview || stagingDemo) && <div className="mt-8 rounded-2xl border border-line bg-card p-4 text-sm">
+            <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
+              {stagingDemo ? 'Staging test accounts' : frontendPreview ? 'Local demo accounts' : 'Pilot accounts'}
+            </div>
+            {stagingDemo && <p className="mt-1 text-slate-500">Click an email to fill both fields. Use fictional patient data only.</p>}
             {frontendPreview && <p className="mt-1 text-slate-500">These sample accounts work only with a seeded local setup.</p>}
-            <p className="mt-1 text-slate-500">Password for each: {demoPassword}</p>
+            <p className="mt-1 text-slate-500">Password for each: {displayedPassword}</p>
             <ul className="mt-3 space-y-1">
-              {pilots.map(([role, account]) => (
+              {(stagingDemo ? stagingAccounts : localAccounts).map(([role, account]) => (
                 <li key={account} className="flex justify-between gap-3">
                   <span>{role}</span>
                   {frontendPreview ? <span>{account}</span> : (
-                    <button type="button" className="text-teal underline-offset-2 hover:underline" onClick={() => form.setValue('email', account)}>
+                    <button
+                      type="button"
+                      className="text-teal underline-offset-2 hover:underline"
+                      disabled={form.formState.isSubmitting}
+                      onClick={() => {
+                        setError('');
+                        form.reset({ email: account, password: displayedPassword });
+                      }}
+                    >
                       {account}
                     </button>
                   )}

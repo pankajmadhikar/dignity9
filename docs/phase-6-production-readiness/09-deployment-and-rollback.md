@@ -12,6 +12,10 @@ Use a dedicated Dignity 9 staging environment and fictional records. The local r
 
 From the compiled release, provide `INITIAL_CLINIC_NAME`, `INITIAL_ADMIN_NAME` and `INITIAL_ADMIN_EMAIL` in the operator environment. Pass the unique initial password on stdin from the secret manager or protected prompt to `npm run provision -w apps/api`. Avoid shell history, command arguments and exported password variables. The [provisioner](../../apps/api/src/ops/provision.ts) creates one clinic and audited administrator in one transaction, refuses an existing clinic, and never prints supplied values. An isolated migrated database verified one clinic, one administrator, one audit row and zero patients; a repeated call was refused. Complete clinic configuration and staff onboarding through the Admin UI.
 
+### Vercel staging test accounts
+
+Keep `VITE_STAGING_DEMO_ACCOUNTS=true` and `VITE_STAGING_DEMO_PASSWORD` on the dedicated staging project's frontend build, including when building a prebuilt release locally. The password is intentionally visible and must be used only for the three shared staging fixtures (Reception, Doctor and Lab). Their emails fill both sign-in fields. The staging API (`DIGNITY_VERCEL_STAGING=true`) prevents those users from changing the shared password themselves. Keep the administrator password private and leave the demo build variables unset for clinic deployments.
+
 ### Rollback
 
 Keep the previous immutable API/web/worker artifacts and their checksums. Pause traffic/writes and stop the worker, verify DB compatibility, atomically switch the static release, start the previous compiled API and worker against the same persistent storage, and verify `/api/ready`, a staff session, a chart and worker readiness. Keep messaging disabled if a restored dispatch outcome is uncertain. If a newer migration is incompatible, do not run the old API against it; restore DB and files together into an isolated target and reconcile post-cutoff changes before cutover.

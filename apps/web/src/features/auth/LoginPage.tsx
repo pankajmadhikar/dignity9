@@ -50,7 +50,10 @@ export function LoginPage() {
         <form
           className="w-full max-w-sm"
           onSubmit={form.handleSubmit(async (values) => {
-            if (frontendPreview) return;
+            if (frontendPreview) {
+              setError('Sign-in is unavailable. The staging backend is not connected yet.');
+              return;
+            }
             setError('');
             try {
               await api('/api/auth/login', { method: 'POST', body: JSON.stringify(values) });
@@ -67,15 +70,15 @@ export function LoginPage() {
           </p>
           <div className="mt-6 space-y-3">
             <Field label="Email">
-              <TextInput type="email" autoComplete="username" disabled={frontendPreview} {...form.register('email')} />
+              <TextInput type="email" autoComplete="username" {...form.register('email')} />
             </Field>
             {form.formState.errors.email && <p className="text-sm text-rose-800">{form.formState.errors.email.message}</p>}
             <Field label="Password">
-              <TextInput type="password" autoComplete="current-password" disabled={frontendPreview} {...form.register('password')} />
+              <TextInput type="password" autoComplete="current-password" {...form.register('password')} />
             </Field>
             {form.formState.errors.password && <p className="text-sm text-rose-800">{form.formState.errors.password.message}</p>}
             {error && <Banner>{error}</Banner>}
-            <Button className="w-full" disabled={frontendPreview || form.formState.isSubmitting}>
+            <Button className="w-full" disabled={form.formState.isSubmitting}>
               {form.formState.isSubmitting ? 'Signing in…' : 'Enter clinic'}
             </Button>
           </div>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useBlocker, useParams } from 'react-router-dom';
 import { api, ApiError } from '@/services/api';
 import { useAuth } from '@/features/auth/auth-context';
+import { useCatalogue } from '@/features/analytics/CatalogueEditor';
 import { formatDay, formatMobile, formatWhen, patientLine, todayYmd, vitalSummary, ymd } from '@/lib/format';
 import type { ClinicalAlert, Consultation, LabOrder, Patient, Prescription, RxItem, Vital } from '@/types';
 import { Badge, Banner, Button, Card, Field, Modal, Select, TextArea, TextInput } from '@/components/ui';
@@ -61,6 +62,7 @@ const vitalFields = [
 
 function VisitConsultation({ id }: { id: string }) {
   const { user, refresh } = useAuth();
+  useCatalogue(user?.role === 'DOCTOR');
   const visitPath = `/api/visits/${id}?history=0`;
   const complaintInput = useRef<HTMLInputElement>(null);
   const medicineInputs = useRef<Array<HTMLInputElement | null>>([]);

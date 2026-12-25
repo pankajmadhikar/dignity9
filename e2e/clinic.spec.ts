@@ -234,10 +234,16 @@ test('doctor reviews, approves and retrieves a prescription from history', async
   });
   expect(patientResponse.ok()).toBeTruthy();
   const { patient } = await patientResponse.json();
-  const checkIn = await page.request.post('/api/queue', { data: { patientId: patient.id, chiefComplaint: 'Fictional browser test' } });
+  const checkIn = await page.request.post('/api/queue', { data: {
+    patientId: patient.id,
+    chiefComplaint: 'Fictional browser test',
+    vitals: { systolic: 122, diastolic: 78, pulse: 76 },
+  } });
   expect(checkIn.ok()).toBeTruthy();
   const { entry } = await checkIn.json();
   await page.getByRole('link', { name: `Open chart for ${patient.fullName}` }).click();
+  await expect(page.getByRole('combobox', { name: 'Chief complaint', exact: true })).toHaveValue('Fictional browser test');
+  await expect(page.getByRole('complementary', { name: 'Patient and visit context' }).getByText('122/78 · 76 bpm')).toBeVisible();
   await page.getByRole('button', { name: 'Start consultation' }).click();
   const selectSuggestion = async (name: string, partial: string, suggestion: string) => {
     const input = page.getByRole('combobox', { name, exact: true });
@@ -246,7 +252,8 @@ test('doctor reviews, approves and retrieves a prescription from history', async
     await input.press('ArrowDown');
     await input.press('Enter');
   };
-  await selectSuggestion('Find a symptom', 'fev', 'Fictional fever');
+  await page.getByRole('combobox', { name: 'Find a symptom', exact: true }).focus();
+  await page.getByRole('option', { name: 'Fictional fever', exact: true }).click();
   await page.getByLabel('Duration for this symptom').fill('2 days');
   await page.getByRole('button', { name: 'Add symptom' }).click();
   await expect(page.getByRole('textbox', { name: 'Symptoms', exact: true })).toHaveValue('Fictional fever — 2 days');
@@ -281,6 +288,7 @@ test('doctor reviews, approves and retrieves a prescription from history', async
   await expect(diagnosis).toBeFocused();
   const names = page.getByLabel('Medicine name', { exact: true });
   await selectSuggestion('Medicine name', 'teaching it', 'Fictional teaching item');
+  await expect(page.getByLabel('Dose', { exact: true })).toHaveValue('');
   await page.getByLabel('Meal timing').selectOption('AFTER_FOOD');
   await page.getByLabel('Medicine instructions').press('Enter');
   await expect(names.nth(1)).toBeFocused();

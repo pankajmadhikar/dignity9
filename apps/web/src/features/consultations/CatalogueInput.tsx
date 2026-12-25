@@ -1,8 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
-import { useEffect, useId, useState, type Ref } from 'react';
+import { useId, useState, type Ref } from 'react';
 import { TextInput } from '@/components/ui';
-import { api } from '@/services/api';
-import type { Catalogue } from '@/features/analytics/CatalogueEditor';
+import { useCatalogue, type Catalogue } from '@/features/analytics/CatalogueEditor';
 
 type Kind = Catalogue['entries'][number]['kind'];
 
@@ -20,22 +18,13 @@ export function CatalogueInput({ kind, label, value, onChange, onCommit, inputRe
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [active, setActive] = useState(-1);
-  const [term, setTerm] = useState('');
   const typed = value.trim();
-  useEffect(() => {
-    if (!focused || dismissed || disabled) return;
-    const timeout = window.setTimeout(() => setTerm(typed), 200);
-    return () => window.clearTimeout(timeout);
-  }, [focused, dismissed, disabled, typed]);
-  const searching = focused && !dismissed && !disabled && typed.length >= 2 && typed.length <= 160;
-  const matches = useQuery({
-    queryKey: ['catalogue-search', kind, term],
-    enabled: searching && term === typed,
-    staleTime: 60_000,
-    retry: false,
-    queryFn: ({ signal }) => api<Catalogue>(`/api/catalogue?${new URLSearchParams({ kind, q: term })}`, { signal }),
-  });
-  const options = searching && term === typed ? matches.data?.entries ?? [] : [];
+  const catalogue = useCatalogue(!disabled);
+  const searching = focused && !dismissed && !disabled;
+  const term = typed.toLowerCase();
+  const options = searching
+    ? (catalogue.data?.entries ?? []).filter((entry) => entry.kind === kind && entry.label.toLowerCase().includes(term)).slice(0, 12)
+    : [];
   const open = options.length > 0;
 
   function choose(text: string) {
@@ -88,9 +77,9 @@ export function CatalogueInput({ kind, label, value, onChange, onCommit, inputRe
           ))}
         </ul>
       )}
-      {searching && term === typed && (
-        <span role="status" className={matches.isError ? 'text-xs text-slate-600' : 'sr-only'}>
-          {matches.isError ? 'Suggestions unavailable. You can still enter text.' : matches.isFetching ? 'Searching…' : `${options.length} suggestions`}
+      {searching && (
+        <span role="status" className={catalogue.isError ? 'text-xs text-slate-600' : 'sr-only'}>
+          {catalogue.isError ? 'Suggestions unavailable. You can still enter text.' : catalogue.isPending ? 'Loading suggestions…' : `${options.length} suggestions`}
         </span>
       )}
     </div>

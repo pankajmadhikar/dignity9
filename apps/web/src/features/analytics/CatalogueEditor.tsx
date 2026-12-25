@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Banner, Button, Card, Field, Select, TextArea } from '@/components/ui';
 import { api } from '@/services/api';
@@ -14,11 +14,15 @@ type CatalogueKind = keyof typeof catalogueLabels;
 export type Catalogue = { entries: Array<{ kind: CatalogueKind; label: string }> };
 
 export function useCatalogue(enabled: boolean) {
-  return useQuery({ queryKey: ['catalogue'], queryFn: () => api<Catalogue>('/api/catalogue'), enabled });
+  return useQuery({
+    queryKey: ['catalogue'],
+    queryFn: ({ signal }) => api<Catalogue>('/api/catalogue', { signal }),
+    enabled,
+    staleTime: 60_000,
+  });
 }
 
 export function CatalogueEditor() {
-  const queryClient = useQueryClient();
   const catalogue = useCatalogue(true);
   const [kind, setKind] = useState<CatalogueKind>('MEDICINE');
   const [draft, setDraft] = useState<string | null>(null);
@@ -45,7 +49,6 @@ export function CatalogueEditor() {
             body: JSON.stringify({ labels: text.split('\n').map((entry) => entry.trim()).filter(Boolean) }),
           });
           await catalogue.refetch();
-          await queryClient.invalidateQueries({ queryKey: ['catalogue-search', kind] });
           setDraft(null);
           setSaved(true);
         } catch (err) {

@@ -269,6 +269,8 @@ async function saveConsultation(
 ) {
   const followUpDate = body.followUpDate ? dateFromYmd(body.followUpDate) : body.followUpDate === null ? null : undefined;
   const approvalDigest = approvalKey ? createHash('sha256').update(JSON.stringify(body)).digest('hex') : undefined;
+  // Approval persists more related records than a draft and may need more
+  // database round trips on the hosted connection.
   return prisma.$transaction(async (tx) => {
     const visit = await ownVisit(user.clinicId, visitId, tx);
     const previous = visit.consultation;
@@ -505,7 +507,7 @@ async function saveConsultation(
       ip,
     });
     return approved;
-  }, { isolationLevel: 'Serializable' });
+  }, { isolationLevel: 'Serializable', timeout: finalize ? 15_000 : 5_000 });
 }
 
 router.post(

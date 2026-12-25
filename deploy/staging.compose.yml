@@ -1,0 +1,86 @@
+services:
+  api:
+    image: dignity9-staging-api:${DIGNITY_RELEASE:?Set the staging release tag}
+    build:
+      context: ..
+      dockerfile: deploy/staging.Dockerfile
+      target: api
+    init: true
+    restart: unless-stopped
+    env_file: ${DIGNITY_API_ENV_FILE:?Provide a protected API env file}
+    environment:
+      API_HOST: 127.0.0.1
+      PORT: "4000"
+      TRUST_PROXY: loopback
+      NODE_ENV: production
+      STORAGE_DRIVER: s3
+      ENABLE_REMINDER_DELIVERY: "false"
+    ports:
+      - "${DIGNITY_BIND_ADDRESS:-0.0.0.0}:${DIGNITY_HTTP_PORT:-80}:80"
+      - "${DIGNITY_BIND_ADDRESS:-0.0.0.0}:${DIGNITY_HTTPS_PORT:-443}:443"
+    volumes:
+      - "${DIGNITY_DATABASE_CA_FILE:?Provide the PostgreSQL CA file}:/run/dignity/postgres-ca.crt:ro"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+    stop_grace_period: 25s
+
+  edge:
+    image: dignity9-staging-edge:${DIGNITY_RELEASE:?Set the staging release tag}
+    build:
+      context: ..
+      dockerfile: deploy/staging.Dockerfile
+      target: edge
+    network_mode: service:api
+    depends_on:
+      api:
+        condition: service_started
+        restart: true
+    restart: unless-stopped
+    environment:
+      DIGNITY_SITE: ${DIGNITY_SITE:?Provide the staging TLS hostname}
+      DIGNITY_WEB_ROOT: /srv
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+
+  worker:
+    image: dignity9-staging-api:${DIGNITY_RELEASE:?Set the staging release tag}
+    command: ["node", "apps/api/dist/jobs/worker.js"]
+    init: true
+    restart: unless-stopped
+    networks:
+      - default
+      - jobs
+    env_file: ${DIGNITY_WORKER_ENV_FILE:?Provide a protected worker env file}
+    environment:
+      TRUST_PROXY: loopback
+      NODE_ENV: production
+      STORAGE_DRIVER: local
+      ENABLE_REMINDER_DELIVERY: "false"
+    volumes:
+      - "${DIGNITY_DATABASE_CA_FILE:?Provide the PostgreSQL CA file}:/run/dignity/postgres-ca.crt:ro"
+    depends_on:
+      - redis
+    stop_grace_period: 30s
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--aclfile", "/run/dignity/users.acl", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    restart: unless-stopped
+    networks:
+      - jobs
+    volumes:
+      - "${DIGNITY_REDIS_ACL_FILE:?Provide a protected Redis ACL file}:/run/dignity/users.acl:ro"
+      - redis-data:/data
+
+networks:
+  jobs:
+    internal: true
+
+volumes:
+  caddy-data:
+  caddy-config:
+  redis-data:

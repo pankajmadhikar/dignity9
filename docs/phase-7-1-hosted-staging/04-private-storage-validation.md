@@ -1,0 +1,9 @@
+# 04 — Private storage validation
+
+**Hosted uploads are blocked.** The staging Express multipart guard returned HTTP **503** for an authenticated Lab submission containing only a fictional PDF. Supabase had zero configured storage buckets. No hosted object credentials, object expiry, download, revocation, malware screening or recovery were validated. An HTTP 503 from the upload guard is not a check of file limits or type validation.
+
+Use a dedicated private S3-compatible staging bucket with encrypted transport and at-rest storage. Restrict the runtime identity to application object operations, keep backup/restore credentials separate and verify that anonymous reads, listing and public ACLs are unavailable. Set `STORAGE_DRIVER=s3`, `S3_BUCKET`, `S3_REGION`, any requisite `S3_ENDPOINT`, and scoped credentials on the long-running API only. Supabase S3 access keys are project-wide and bypass RLS; prefer bucket-scoped credentials on a suitable provider, or an explicitly approved isolated storage project.
+
+The [adapter](../../apps/api/src/integrations/storage.ts) implements a 300-second signed URL helper, but live downloads use an authenticated stream and there is no active signed-download endpoint. Verify presign expiry privately against a synthetic object once the bucket is supplied; do not expose an application route or claim revocability of an already issued provider URL. For immediate patient-link revocation, keep the supported route that checks the link on every read.
+
+Run the existing patient/visit mismatch, size and signature tests on hosted storage with fictional files and confirm byte equality after isolated recovery. If scanning is unavailable, restrict staging to known synthetic files, keep signature/type and 10 MiB size validation, keep files private, and require individual review. Those controls are not a malware scan.

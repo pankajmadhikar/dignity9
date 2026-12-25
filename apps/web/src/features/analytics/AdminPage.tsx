@@ -109,8 +109,17 @@ export function AdminPage() {
   return (
     <div className="mx-auto max-w-5xl space-y-5">
       {error && <Banner>{error}</Banner>}
-      {analytics && (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <nav aria-label="Clinic configuration sections" className="section-links">
+        {isAdmin && <a href="#clinic-staff">Staff</a>}
+        <a href="#clinic-catalogue">Catalogue and templates</a>
+        {isAdmin && <a href="#clinic-details">Clinic details</a>}
+        <a href="#clinic-alerts">Measurement alerts</a>
+        <a href="#clinic-reminders">Reminders</a>
+        {isAdmin && <a href="#clinic-audit">Audit</a>}
+      </nav>
+      {analytics && <details className="rounded-lg border border-line bg-card p-4">
+        <summary className="font-medium">Clinic activity summary</summary>
+        <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-line pt-3 sm:grid-cols-4">
           {[
             ['Visits today', analytics.visits.today],
             ['This week', analytics.visits.week],
@@ -121,15 +130,15 @@ export function AdminPage() {
             ['Avg wait', analytics.queue.averageWaitMinutes == null ? '—' : `${analytics.queue.averageWaitMinutes} min`],
             ['Unreviewed reports', analytics.pendingReports],
           ].map(([label, value]) => (
-            <Card key={String(label)} className="px-4 py-3">
-              <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">{label}</div>
-              <div className="font-serif text-3xl">{value}</div>
-            </Card>
+            <div key={String(label)}>
+              <dt className="text-sm text-slate-600">{label}</dt>
+              <dd className="text-xl font-semibold tabular-nums">{value}</dd>
+            </div>
           ))}
-        </div>
-      )}
-      {analytics && <p className="text-sm text-slate-500">{analytics.notifications.note} Overdue follow-ups: {analytics.overdueFollowUps}.</p>}
-      <Card className="p-5">
+        </dl>
+        <p className="mt-2 text-sm text-slate-600">{analytics.notifications.note} Overdue follow-ups: {analytics.overdueFollowUps}.</p>
+      </details>}
+      <Card id="clinic-reminders" className="p-4">
         <h2 className="font-serif text-2xl">Reminders</h2>
         <ul className="mt-3 space-y-2 text-sm">
           {(notificationsQuery.data?.notifications ?? []).length === 0 && <li className="text-slate-500">No reminders have been processed yet.</li>}
@@ -148,7 +157,7 @@ export function AdminPage() {
       )}
 
       {isAdmin && (
-        <Card className="p-5">
+        <Card id="clinic-details" className="p-4 sm:p-5">
           <h2 className="font-serif text-2xl">Clinic</h2>
           <form
             className="mt-3 grid gap-3 sm:grid-cols-2"
@@ -168,16 +177,17 @@ export function AdminPage() {
         </Card>
       )}
 
-      <Card className="p-5">
+      <Card id="clinic-alerts" className="p-4 sm:p-5">
         <h2 className="font-serif text-2xl">Measurement alerts</h2>
         <p className="text-sm text-slate-500">These flags mark a value outside the clinic’s range. They are not a diagnosis.</p>
-        <ul className="mt-3 space-y-2">
+        <ul className="mt-3 divide-y divide-line">
           {rules.filter((rule) => rule.isActive).map((rule) => (
-            <li key={rule.id} className="grid items-center gap-2 rounded-xl border border-line bg-white p-3 sm:grid-cols-[1fr_90px_110px_90px]">
+            <li key={rule.id} className="grid items-center gap-2 py-3 sm:grid-cols-[1fr_64px_100px_80px]">
               <span className="text-sm">{rule.label}</span>
               <span className="text-xs uppercase text-slate-500">{rule.operator}</span>
               <TextInput
                 type="number"
+                aria-label={`${rule.label} threshold`}
                 value={rule.threshold}
                 onChange={(event) => setRules(rules.map((item) => (item.id === rule.id ? { ...item, threshold: Number(event.target.value) } : item)))}
               />
@@ -196,7 +206,7 @@ export function AdminPage() {
           Save alert rules
         </Button>
       </Card>
-      <CatalogueEditor />
+      <div id="clinic-catalogue"><CatalogueEditor /></div>
       {isAdmin && <Card className="space-y-3 p-5">
         <h2 className="font-serif text-2xl">Clinic configuration</h2>
         <PrescriptionTemplates items={[]} occupied={0} />
@@ -205,7 +215,7 @@ export function AdminPage() {
       </Card>}
 
       {isAdmin && (
-        <Card className="p-5">
+        <Card id="clinic-staff" className="p-4 sm:p-5">
           <h2 className="font-serif text-2xl">Staff</h2>
           {staffQuery.isPending && <p role="status">Loading staff…</p>}
           {(staffQuery.isError || staffError) && <Banner>{staffError || staffQuery.error?.message}</Banner>}
@@ -245,7 +255,7 @@ export function AdminPage() {
               <li key={member.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
                 <span>
                   <span className="font-medium">{member.name}</span>
-                  <span className="text-slate-500"> · {member.role.toLowerCase()} · {member.email} {member.isActive ? '' : '· inactive'}</span>
+                  <span className="block break-all text-slate-600">{member.role.toLowerCase()} · {member.email} {member.isActive ? '' : '· inactive'}</span>
                 </span>
                 <div className="flex flex-wrap gap-1">
                   <Button variant="secondary" disabled={staffBusy} aria-label={`Edit ${member.name}`} onClick={() => {
@@ -272,7 +282,7 @@ export function AdminPage() {
       )}
 
       {isAdmin && (
-        <Card className="p-5">
+        <Card id="clinic-audit" className="p-4 sm:p-5">
           <h2 className="font-serif text-2xl">Audit</h2>
           <ul className="mt-3 max-h-80 space-y-1 overflow-auto text-sm">
             {logs.map((log) => (

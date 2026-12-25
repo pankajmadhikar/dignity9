@@ -50,32 +50,32 @@ export function DoctorPage() {
       {error && <Banner>{error}</Banner>}
       {dashboard.isError && <Banner>Queue updates are unavailable. Showing the last loaded queue.</Banner>}
 
-      <div className="grid gap-5 lg:grid-cols-[1.3fr_0.7fr]">
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(16rem,0.45fr)]">
         <div className="min-w-0 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-serif text-2xl">Queue</h2>
             <Button disabled={!data.next || Boolean(data.active) || calling || dashboard.isError} onClick={() => void callNext()}>{calling ? 'Calling…' : 'Call next'}</Button>
           </div>
-          <p className="text-sm text-slate-600">Waiting: {data.counts.waiting} · In consultation: {data.counts.inConsultation} · Completed: {data.counts.completed}</p>
+          <p className="text-sm tabular-nums text-slate-600">Waiting: {data.counts.waiting} · In consultation: {data.counts.inConsultation} · Completed: {data.counts.completed}</p>
           {data.active && (
-            <Card className="border-teal bg-teal-soft p-4">
-              <div className="text-xs font-semibold uppercase tracking-[0.14em] text-teal-dark">Current patient</div>
+            <Card className="border-l-4 border-l-teal p-4">
+              <div className="text-sm font-semibold text-teal-dark">Current patient</div>
               <div className="mt-1 font-serif text-2xl">{data.active.visit.patient.fullName}</div>
               <div className="text-sm">{data.active.visit.chiefComplaint}</div>
               <p className="text-sm">{tokenLabel(data.active.tokenNumber)} · {statusLabel(data.active.status)} · {patientLine(data.active.visit.patient)}</p>
               <Button asChild className="mt-3"><Link to={`/consult/${data.active.visit.id}`}>{data.active.status === 'CALLED' ? 'Open called patient' : 'Continue consultation'}</Link></Button>
             </Card>
           )}
+          {data.waiting.length > 0 && <ul aria-label="Waiting patients" className="worklist">
           {data.waiting.map((entry) => (
-            <Card key={entry.id} className="p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
+            <li key={entry.id} className={data.next?.id === entry.id ? 'rounded-t-lg bg-teal-soft/60 p-4' : 'p-4'}>
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0 break-words">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-serif text-xl">{tokenLabel(entry.tokenNumber)}</span>
+                    <span className="rounded-md border border-line bg-white px-2 py-1 font-semibold tabular-nums">{tokenLabel(entry.tokenNumber)}</span>
                     <span className="font-medium">{entry.visit.patient.fullName}</span>
-                    <Badge value={entry.status}>{statusLabel(entry.status)}</Badge>
                     {entry.priority === 'EMERGENCY' && <Badge value="EMERGENCY">Emergency</Badge>}
-                    {data.next?.id === entry.id && <Badge value="WAITING">Next</Badge>}
+                    {data.next?.id === entry.id && <Badge value="IN_CONSULTATION">Next patient</Badge>}
                   </div>
                   <div className="text-sm">{entry.visit.chiefComplaint}</div>
                   <div className="text-xs text-slate-500">
@@ -86,8 +86,9 @@ export function DoctorPage() {
                 </div>
                 <Button asChild variant="secondary"><Link to={`/consult/${entry.visit.id}`}>Open chart<span className="sr-only"> for {entry.visit.patient.fullName}</span></Link></Button>
               </div>
-            </Card>
+            </li>
           ))}
+          </ul>}
           {data.waiting.length === 0 && <Card className="p-5 text-sm text-slate-500">No patients waiting for you.</Card>}
           <details className="rounded-xl border border-line bg-card p-4">
             <summary className="cursor-pointer font-medium">Your completed consultations</summary>
@@ -100,8 +101,20 @@ export function DoctorPage() {
             </ul>
           </details>
         </div>
-        <div className="space-y-4">
-          <Card className="p-4">
+        <div className="worklist self-start">
+          <section className="p-4">
+            <h3 className="text-base">Measurement alerts</h3>
+            <div className="mt-2 space-y-2">
+              {data.alerts.map((alert) => (
+                <Banner key={alert.id} tone={alert.severity === 'HIGH' ? 'error' : 'info'}>
+                  <div className="font-medium">{alert.patient?.fullName}</div>
+                  {alert.message}
+                </Banner>
+              ))}
+              {data.alerts.length === 0 && <p className="text-sm text-slate-500">No open alerts.</p>}
+            </div>
+          </section>
+          <section className="p-4">
             <h3 className="font-serif text-xl">Reports to review</h3>
             <ul className="mt-2 space-y-2 text-sm">
               {data.reportReviews.map((report) => (
@@ -112,8 +125,8 @@ export function DoctorPage() {
               ))}
               {data.reportReviews.length === 0 && <li className="text-slate-500">None pending.</li>}
             </ul>
-          </Card>
-          <Card className="p-4">
+          </section>
+          <section className="p-4">
             <h3 className="font-serif text-xl">Follow-ups due</h3>
             <ul className="mt-2 space-y-2 text-sm">
               {data.followUps.map((task) => (
@@ -124,19 +137,7 @@ export function DoctorPage() {
               ))}
               {data.followUps.length === 0 && <li className="text-slate-500">None due today.</li>}
             </ul>
-          </Card>
-          <Card className="p-4">
-            <h3 className="font-serif text-xl">Measurement alerts</h3>
-            <div className="mt-2 space-y-2">
-              {data.alerts.map((alert) => (
-                <Banner key={alert.id} tone={alert.severity === 'HIGH' ? 'error' : 'info'}>
-                  <div className="font-medium">{alert.patient?.fullName}</div>
-                  {alert.message}
-                </Banner>
-              ))}
-              {data.alerts.length === 0 && <p className="text-sm text-slate-500">No open alerts.</p>}
-            </div>
-          </Card>
+          </section>
         </div>
       </div>
     </div>

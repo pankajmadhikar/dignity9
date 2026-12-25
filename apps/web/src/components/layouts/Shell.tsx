@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { Activity, ClipboardList, FlaskConical, LayoutDashboard, LogOut, Users } from 'lucide-react';
+import { Activity, ClipboardList, FlaskConical, LayoutDashboard, LogOut, Settings2, Users } from 'lucide-react';
 import { api } from '@/services/api';
 import { useAuth } from '@/features/auth/auth-context';
 import { useRealtime } from '@/features/queue/realtime';
@@ -14,7 +14,7 @@ const links: Array<{ to: string; label: string; icon: typeof Users; roles: Role[
   { to: '/patients', label: 'Patients', icon: Users, roles: ['RECEPTIONIST', 'DOCTOR', 'ADMIN', 'LAB'] },
   { to: '/labs', label: 'Laboratory', icon: FlaskConical, roles: ['DOCTOR', 'LAB', 'ADMIN', 'RECEPTIONIST'] },
   { to: '/tasks', label: 'Tasks', icon: ClipboardList, roles: ['DOCTOR', 'RECEPTIONIST', 'ADMIN'] },
-  { to: '/admin', label: 'Clinic', icon: LayoutDashboard, roles: ['ADMIN', 'DOCTOR'] },
+  { to: '/admin', label: 'Clinic', icon: Settings2, roles: ['ADMIN', 'DOCTOR'] },
 ];
 
 export function Shell({ children }: { children: React.ReactNode }) {
@@ -30,47 +30,43 @@ export function Shell({ children }: { children: React.ReactNode }) {
       : visible.find((link) => location.pathname.startsWith(link.to))?.label ?? 'Dignity';
 
   return (
-    <div className="min-h-screen bg-paper text-ink">
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col bg-[#13242b] text-white md:flex">
-        <div className="px-5 pb-4 pt-6">
-          <div className="font-serif text-2xl tracking-tight">Dignity</div>
-          <div className="mt-1 text-xs text-white/60">{clinic?.name ?? 'Clinic'}</div>
+    <div className="min-h-screen bg-paper text-ink md:grid md:grid-cols-[11.5rem_minmax(0,1fr)]">
+      <a href="#clinic-content" className="sr-only z-50 bg-card p-3 focus:not-sr-only focus:fixed focus:left-3 focus:top-3">Skip to content</a>
+      <aside className="border-b border-line bg-card md:sticky md:top-0 md:h-dvh md:overflow-y-auto md:border-b-0 md:border-r">
+        <div className="flex items-center justify-between gap-3 px-4 py-3 md:items-start md:py-5">
+          <div className="min-w-0">
+            <div className="text-lg font-bold tracking-tight text-teal-dark">Dignity 9</div>
+            <div className="truncate text-xs text-slate-600">{clinic?.name ?? 'Clinic workspace'}</div>
+          </div>
+          <div className="md:hidden">
+            <AccountMenu onPassword={() => setPasswordOpen(true)} onLogout={logout} />
+          </div>
         </div>
-        <nav className="flex flex-1 flex-col gap-1 px-3">
-          {visible.map((link) => (
-            <NavLink
-              key={link.to}
-              to={link.to}
-              className={({ isActive }) =>
-                `rounded-lg px-3 py-2 text-sm ${isActive ? 'bg-white/10 text-white' : 'text-white/70 hover:bg-white/5 hover:text-white'}`
-              }
-            >
-              {link.label}
+        <nav aria-label="Clinic navigation" className="grid grid-cols-3 gap-1 px-3 pb-3 md:grid-cols-1">
+          {visible.map(({ to, label, icon: Icon }) => (
+            <NavLink key={to} to={to} className={({ isActive }) =>
+              `flex min-h-10 items-center justify-center gap-2 rounded-md px-2 text-center text-sm font-medium md:justify-start md:px-3 ${isActive ? 'bg-teal-soft text-teal-dark' : 'text-slate-600 hover:bg-paper hover:text-ink'}`
+            }>
+              <Icon size={16} aria-hidden="true" className="hidden shrink-0 md:block" />
+              {label}
             </NavLink>
           ))}
         </nav>
-        <div className="border-t border-white/10 p-4 text-sm">
-          <div className="font-medium">{user?.name}</div>
-          <div className="text-xs uppercase tracking-wide text-white/50">{user?.role.toLowerCase()}</div>
-          <DropdownMenu>
-            <DropdownMenuTrigger className="mt-3 text-xs text-white/70 underline-offset-2 hover:underline">Account</DropdownMenuTrigger>
-            <DropdownMenuContent>
-              <DropdownMenuItem onSelect={() => setPasswordOpen(true)}>Change password</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void logout()}>
-                <LogOut size={14} /> Sign out
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
       </aside>
-      <div className="md:pl-60">
-        <header className="sticky top-0 z-20 flex items-center justify-between border-b border-line bg-paper/90 px-4 py-3 backdrop-blur">
-          <div>
-            <div className="font-serif text-2xl leading-none">{title}</div>
-            <div className="mt-1 text-xs text-slate-500">{formatDay(todayYmd())}{clinic?.name ? ` · ${clinic.name}` : ''}</div>
+      <div className="min-w-0">
+        <header className="flex min-h-16 flex-wrap items-center justify-between gap-2 border-b border-line bg-card px-4 py-2 sm:px-6">
+          <div className="min-w-0">
+            <h1 className="text-lg leading-tight">{title}</h1>
+            <p className="text-xs text-slate-600">{formatDay(todayYmd())}</p>
           </div>
-          <div className={`rounded-full px-3 py-1 text-xs font-medium ${online && connected ? 'bg-teal-soft text-teal-dark' : 'bg-amber-100 text-amber-950'}`}>
-            {online ? (connected ? 'Live queue' : 'Reconnecting') : 'Offline'}
+          <div className="flex items-center gap-3">
+            <div role="status" className={`rounded-md px-2 py-1 text-xs font-medium ${online && connected ? 'bg-teal-soft text-teal-dark' : 'bg-amber-100 text-amber-950'}`}>
+              {online ? (connected ? 'Live queue' : 'Reconnecting') : 'Offline'}
+            </div>
+            <div className="hidden items-center gap-2 border-l border-line pl-3 text-sm md:flex">
+              <span className="hidden max-w-44 truncate lg:inline">{user?.name}</span>
+              <AccountMenu onPassword={() => setPasswordOpen(true)} onLogout={logout} />
+            </div>
           </div>
         </header>
         {!online && (
@@ -78,30 +74,21 @@ export function Shell({ children }: { children: React.ReactNode }) {
             The connection dropped. Open charts stay as you left them, and queue updates resume when the network returns.
           </div>
         )}
-        <main className="px-4 py-5 pb-24 md:pb-8">{children}</main>
+        <main id="clinic-content" tabIndex={-1} className="mx-auto min-w-0 max-w-[90rem] px-3 py-4 sm:px-6 sm:py-6">{children}</main>
       </div>
-      <nav className="fixed inset-x-0 bottom-0 z-30 flex gap-1 overflow-x-auto border-t border-line bg-card px-2 py-2 md:hidden">
-        {visible.map((link) => (
-          <NavLink
-            key={link.to}
-            to={link.to}
-            className={({ isActive }) =>
-              `shrink-0 rounded-lg px-3 py-2 text-xs font-medium ${isActive ? 'bg-teal text-white' : 'text-slate-600'}`
-            }
-          >
-            {link.label}
-          </NavLink>
-        ))}
-        <button className="shrink-0 rounded-lg px-3 py-2 text-xs text-slate-600" onClick={() => setPasswordOpen(true)}>
-          Password
-        </button>
-        <button className="shrink-0 rounded-lg px-3 py-2 text-xs text-slate-600" onClick={() => void logout()}>
-          Sign out
-        </button>
-      </nav>
       {passwordOpen && <PasswordDialog onClose={() => setPasswordOpen(false)} />}
     </div>
   );
+}
+
+function AccountMenu({ onPassword, onLogout }: { onPassword: () => void; onLogout: () => void | Promise<void> }) {
+  return <DropdownMenu>
+    <DropdownMenuTrigger className="min-h-10 rounded-md border border-line px-3 text-sm font-medium hover:bg-paper">Account</DropdownMenuTrigger>
+    <DropdownMenuContent>
+      <DropdownMenuItem onSelect={onPassword}>Change password</DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => void onLogout()}><LogOut size={14} aria-hidden="true" /> Sign out</DropdownMenuItem>
+    </DropdownMenuContent>
+  </DropdownMenu>;
 }
 
 function PasswordDialog({ onClose }: { onClose: () => void }) {

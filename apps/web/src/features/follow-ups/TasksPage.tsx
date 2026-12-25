@@ -67,8 +67,8 @@ export function TasksPage() {
   if (!tasks) return <p className="text-sm text-slate-500">Loading tasks…</p>;
 
   return (
-    <div className="mx-auto grid max-w-5xl gap-5 lg:grid-cols-2">
-      <Card className="p-5">
+    <div className="mx-auto grid max-w-6xl items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(16rem,0.5fr)]">
+      <Card className="space-y-3 p-4 sm:p-5">
         <h2 className="font-serif text-2xl">Follow-ups</h2>
         <Field label="Follow-up list"><Select value={followUpView} onChange={(event) => {
           setFollowUpView(event.target.value);
@@ -79,10 +79,10 @@ export function TasksPage() {
         </Select></Field>
         {error && <Banner>{error}</Banner>}
         {notice && <Banner tone="info">{notice}</Banner>}
-        <ul className="mt-3 space-y-4">
+        <ul className="divide-y divide-line">
           {tasks.followUps.map((task) => (
-            <li key={task.id} className="border-t border-line pt-3">
-              <div className="flex items-center justify-between gap-2">
+            <li key={task.id} className="space-y-1 break-words py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <Link className="font-medium hover:underline" to={`/patients/${task.patient?.id}`}>{task.patient?.fullName}</Link>
                 <Badge value={task.status}>{statusLabel(task.status)}</Badge>
               </div>
@@ -118,7 +118,7 @@ export function TasksPage() {
           <WorklistPager pages={followUpPages} next={tasks.nextFollowUpAfter} onChange={setFollowUpPages} label="follow-ups" />
         </div>
       </Card>
-      <Card className="p-5">
+      <Card className="p-4 sm:p-5">
         <h2 className="font-serif text-2xl">Reports awaiting review</h2>
         <ul className="mt-3 space-y-3">
           {tasks.reportReviews.map((report) => (

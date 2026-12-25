@@ -190,7 +190,7 @@ export function QueuePage() {
   }
 
   return (
-    <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[420px_minmax(0,1fr)]">
+    <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(17rem,0.65fr)_minmax(0,1fr)]">
       <Card className="min-w-0 p-4">
         <div className="flex items-center justify-between gap-3">
           <div>
@@ -361,7 +361,7 @@ export function QueuePage() {
           )}
         </div>
         {queueQuery.isSuccess && open.length === 0 && <Card className="p-6 text-sm text-slate-500">No open visits for this date.</Card>}
-        {open.map((entry, index) => (
+         {open.length > 0 && <div className="worklist">{open.map((entry, index) => (
           <QueueRow
             key={entry.id}
             entry={entry}
@@ -379,14 +379,14 @@ export function QueuePage() {
               setRepeatError('');
             } : undefined}
           />
-        ))}
-        {done.length > 0 && <h3 className="pt-2 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Closed visits</h3>}
-        {done.map((entry) => (
+         ))}</div>}
+         {done.length > 0 && <h3 className="pt-2 text-base">Closed visits</h3>}
+         {done.length > 0 && <div className="worklist">{done.map((entry) => (
           <QueueRow key={entry.id} entry={entry} now={now} canManage={!queueStale && !busy} isDoctor={user?.role === 'DOCTOR'} onAction={(kind) => {
             setAction({ entry, kind });
             setActionReason('');
           }} />
-        ))}
+         ))}</div>}
         {action && (
           <Modal title="Confirm queue change" onClose={() => { if (!busy) setAction(null); }}>
             <p className="mb-3 text-sm">{action.entry.visit.patient.fullName} · {tokenLabel(action.entry.tokenNumber)} · {statusLabel(action.entry.status)}</p>
@@ -513,11 +513,11 @@ function QueueRow({
 }) {
   const active = !['COMPLETED', 'CANCELLED', 'NO_SHOW'].includes(entry.status);
   return (
-    <article aria-label={`Queue entry for ${entry.visit.patient.fullName}`} className={`rounded-xl border bg-card p-4 ${entry.priority === 'EMERGENCY' ? 'border-rose-300' : 'border-line'}`}>
+    <article aria-label={`Queue entry for ${entry.visit.patient.fullName}`} className={`min-w-0 break-words p-3 sm:p-4 ${entry.priority === 'EMERGENCY' ? 'bg-rose-50' : ''}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex gap-3">
-          <div className="grid h-12 w-12 place-items-center rounded-xl bg-[#13242b] font-serif text-lg text-white">{tokenLabel(entry.tokenNumber)}</div>
-          <div>
+        <div className="flex min-w-0 gap-3">
+          <div className="grid h-10 min-w-10 shrink-0 place-items-center rounded-md border border-line bg-paper px-1 font-semibold tabular-nums text-ink">{tokenLabel(entry.tokenNumber)}</div>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <Link className="font-medium hover:underline" to={isDoctor ? `/consult/${entry.visit.id}` : `/patients/${entry.visit.patient.id}`}>
                 {entry.visit.patient.fullName}
@@ -540,9 +540,7 @@ function QueueRow({
         {active && (
           <div className="flex flex-wrap gap-2">
             {isDoctor && (
-              <Link to={`/consult/${entry.visit.id}`}>
-                <Button>Open chart</Button>
-              </Link>
+              <Button asChild><Link to={`/consult/${entry.visit.id}`}>Open chart</Link></Button>
             )}
             {canManage && <QueueActions entry={entry} onAction={onAction} />}
             {onVitals && <Button variant="secondary" onClick={onVitals}>Record vitals</Button>}

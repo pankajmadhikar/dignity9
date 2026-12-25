@@ -260,10 +260,17 @@ test('doctor reviews, approves and retrieves a prescription from history', async
   await expect(history.getByText(patient.fullName)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(historyButton).toBeFocused();
-  for (const width of [1440, 1024, 768, 320]) {
+  for (const width of [320, 375, 390, 768, 1024, 1280, 1440]) {
     await page.setViewportSize({ width, height: 760 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   }
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.getByRole('navigation', { name: 'Consultation sections' }).getByRole('button', { name: 'Prescription' }).click();
+  await expect(page.getByRole('heading', { name: 'Prescription', exact: true })).toBeFocused();
+  const optionalMedicine = page.getByText('Formulation, route and quantity', { exact: true }).first();
+  await expect(page.getByLabel('Route', { exact: true }).first()).not.toBeVisible();
+  await optionalMedicine.press('Enter');
+  await expect(page.getByLabel('Route', { exact: true }).first()).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 800 });
   await diagnosis.press('End');
   await page.getByRole('navigation').getByRole('link', { name: 'Patients', exact: true }).first().click();

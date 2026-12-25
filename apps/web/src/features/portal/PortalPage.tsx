@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from 'react-router-dom';
-import { Banner, Card } from '@/components/ui';
+import { Banner } from '@/components/ui';
 import { formatDay } from '@/lib/format';
 import { api } from '@/services/api';
 
@@ -32,14 +32,15 @@ export function PortalPage() {
   const { data } = portal;
 
   return (
-    <div className="mx-auto max-w-lg space-y-4 px-4 py-10">
-      <div>
-        <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{data.clinic.name}</div>
-        <h1 className="font-serif text-4xl">{data.patient.fullName}</h1>
-        <p className="text-sm text-slate-500">{data.patient.patientCode} · link expires {formatDay(data.expiresAt)}</p>
-      </div>
-      <Card className="p-5">
-        <h2 className="font-serif text-2xl">Prescriptions</h2>
+    <main className="mx-auto max-w-xl space-y-4 break-words px-4 py-8">
+      <header>
+        <p className="text-sm font-semibold text-teal-dark">Dignity 9 · {data.clinic.name}</p>
+        <h1 className="mt-2 text-2xl">{data.patient.fullName}</h1>
+        <p className="text-sm text-slate-600">{data.patient.patientCode} · Link expires {formatDay(data.expiresAt)}</p>
+      </header>
+      <div className="worklist">
+      <section className="p-4">
+        <h2 className="text-lg">Prescriptions</h2>
         <ul className="mt-3 space-y-2 text-sm">
           {data.prescriptions.length === 0 && <li className="text-slate-500">None shared yet.</li>}
           {data.prescriptions.map((item) => (
@@ -50,9 +51,9 @@ export function PortalPage() {
             </li>
           ))}
         </ul>
-      </Card>
-      <Card className="p-5">
-        <h2 className="font-serif text-2xl">Laboratory reports</h2>
+      </section>
+      <section className="p-4">
+        <h2 className="text-lg">Laboratory reports</h2>
         <ul className="mt-3 space-y-2 text-sm">
           {data.reports.length === 0 && <li className="text-slate-500">None shared yet.</li>}
           {data.reports.map((item) => (
@@ -63,9 +64,9 @@ export function PortalPage() {
             </li>
           ))}
         </ul>
-      </Card>
-      <Card className="p-5">
-        <h2 className="font-serif text-2xl">Follow-ups</h2>
+      </section>
+      <section className="p-4">
+        <h2 className="text-lg">Follow-ups</h2>
         <ul className="mt-3 space-y-2 text-sm">
           {data.followUps.length === 0 && <li className="text-slate-500">No follow-up is scheduled.</li>}
           {data.followUps.map((item) => (
@@ -75,7 +76,8 @@ export function PortalPage() {
             </li>
           ))}
         </ul>
-      </Card>
-    </div>
+      </section>
+      </div>
+    </main>
   );
 }

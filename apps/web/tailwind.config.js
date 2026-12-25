@@ -4,15 +4,15 @@ export default {
   theme: {
     extend: {
       colors: {
-        paper: '#f3efe6',
-        ink: '#1a2332',
-        teal: { DEFAULT: '#0c6b66', dark: '#084e4b', soft: '#e5f3f1' },
-        line: '#e4dccf',
-        card: '#fffcf7',
+        paper: '#f5f7f8',
+        ink: '#172833',
+        teal: { DEFAULT: '#116458', dark: '#09473e', soft: '#e6f4ef' },
+        line: '#d7e1e5',
+        card: '#ffffff',
       },
       fontFamily: {
-        sans: ['Outfit', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-        serif: ['"Source Serif 4"', 'Georgia', 'serif'],
+        sans: ['ui-sans-serif', 'system-ui', 'sans-serif'],
+        serif: ['ui-sans-serif', 'system-ui', 'sans-serif'],
       },
       boxShadow: {
         card: '0 1px 2px rgba(26, 35, 50, 0.04), 0 8px 24px rgba(26, 35, 50, 0.04)',

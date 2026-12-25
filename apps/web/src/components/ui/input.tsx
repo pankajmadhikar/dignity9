@@ -1,7 +1,7 @@
 import type { ComponentPropsWithRef, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
 import { cn } from '@/lib/utils';
 
-const control = 'w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none ring-teal/30 placeholder:text-slate-400 focus:ring-2';
+const control = 'min-h-10 w-full min-w-0 rounded-md border border-line bg-white px-3 py-2 text-base placeholder:text-slate-500 disabled:bg-paper aria-invalid:border-rose-600 sm:text-sm';
 
 export function Input({ className, ...props }: ComponentPropsWithRef<'input'>) {
   return <input className={cn(control, className)} {...props} />;

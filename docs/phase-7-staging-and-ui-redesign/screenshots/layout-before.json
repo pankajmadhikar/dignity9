@@ -1,0 +1,506 @@
+[
+  {
+    "name": "login",
+    "width": 320,
+    "scroll": 320
+  },
+  {
+    "name": "login",
+    "width": 375,
+    "scroll": 375
+  },
+  {
+    "name": "login",
+    "width": 390,
+    "scroll": 390
+  },
+  {
+    "name": "login",
+    "width": 768,
+    "scroll": 768
+  },
+  {
+    "name": "login",
+    "width": 1024,
+    "scroll": 1024
+  },
+  {
+    "name": "login",
+    "width": 1280,
+    "scroll": 1280
+  },
+  {
+    "name": "login",
+    "width": 1440,
+    "scroll": 1440,
+    "visibleMs": 267
+  },
+  {
+    "name": "doctor",
+    "width": 320,
+    "scroll": 320
+  },
+  {
+    "name": "doctor",
+    "width": 375,
+    "scroll": 375
+  },
+  {
+    "name": "doctor",
+    "width": 390,
+    "scroll": 390
+  },
+  {
+    "name": "doctor",
+    "width": 768,
+    "scroll": 768
+  },
+  {
+    "name": "doctor",
+    "width": 1024,
+    "scroll": 1024
+  },
+  {
+    "name": "doctor",
+    "width": 1280,
+    "scroll": 1280
+  },
+  {
+    "name": "doctor",
+    "width": 1440,
+    "scroll": 1440,
+    "visibleMs": 292
+  },
+  {
+    "name": "consultation",
+    "width": 320,
+    "scroll": 320
+  },
+  {
+    "name": "consultation",
+    "width": 375,
+    "scroll": 375
+  },
+  {
+    "name": "consultation",
+    "width": 390,
+    "scroll": 390
+  },
+  {
+    "name": "consultation",
+    "width": 768,
+    "scroll": 768
+  },
+  {
+    "name": "consultation",
+    "width": 1024,
+    "scroll": 1024
+  },
+  {
+    "name": "consultation",
+    "width": 1280,
+    "scroll": 1280
+  },
+  {
+    "name": "consultation",
+    "width": 1440,
+    "scroll": 1440,
+    "visibleMs": 384
+  },
+  {
+    "name": "history-dialog",
+    "width": 320,
+    "scroll": 320
+  },
+  {
+    "name": "history-dialog",
+    "width": 375,
+    "scroll": 375
+  },
+  {
+    "name": "history-dialog",
+    "width": 390,
+    "scroll": 390
+  },
+  {
+    "name": "history-dialog",
+    "width": 768,
+    "scroll": 768
+  },
+  {
+    "name": "history-dialog",
+    "width": 1024,
+    "scroll": 1024
+  },
+  {
+    "name": "history-dialog",
+    "width": 1280,
+    "scroll": 1280
+  },
+  {
+    "name": "history-dialog",
+    "width": 1440,
+    "scroll": 1440,
+    "visibleMs": 384
+  },
+  {
+    "name": "prescription",
+    "width": 320,
+    "scroll": 320
+  },
+  {
+    "name": "prescription",
+    "width": 375,
+    "scroll": 375
+  },
+  {
+    "name": "prescription",
+    "width": 390,
+    "scroll": 390
+  },
+  {
+    "name": "prescription",
+    "width": 768,
+    "scroll": 768
+  },
+  {
+    "name": "prescription",
+    "width": 1024,
+    "scroll": 1024
+  },
+  {
+    "name": "prescription",
+    "width": 1280,
+    "scroll": 1280
+  },
+  {
+    "name": "prescription",
+    "width": 1440,
+    "scroll": 1440,
+    "visibleMs": 384
+  },
+  {
+    "name": "review-dialog",
+    "width": 320,
+    "scroll": 320
+  },
+  {
+    "name": "review-dialog",
+    "width": 375,
+    "scroll": 375
+  },
+  {
+    "name": "review-dialog",
+    "width": 390,
+    "scroll": 390
+  },
+  {
+    "name": "review-dialog",
+    "width": 768,
+    "scroll": 768
+  },
+  {
+    "name": "review-dialog",
+    "width": 1024,
+    "scroll": 1024
+  },
+  {
+    "name": "review-dialog",
+    "width": 1280,
+    "scroll": 1280
+  },
+  {
+    "name": "review-dialog",
+    "width": 1440,
+    "scroll": 1440,
+    "visibleMs": 384
+  },
+  {
+    "name": "history",
+    "width": 320,
+    "scroll": 320
+  },
+  {
+    "name": "history",
+    "width": 375,
+    "scroll": 375
+  },
+  {
+    "name": "history",
+    "width": 390,
+    "scroll": 390
+  },
+  {
+    "name": "history",
+    "width": 768,
+    "scroll": 768
+  },
+  {
+    "name": "history",
+    "width": 1024,
+    "scroll": 1024
+  },
+  {
+    "name": "history",
+    "width": 1280,
+    "scroll": 1280
+  },
+  {
+    "name": "history",
+    "width": 1440,
+    "scroll": 1440,
+    "visibleMs": 301
+  },
+  {
+    "name": "desk",
+    "width": 320,
+    "scroll": 320
+  },
+  {
+    "name": "desk",
+    "width": 375,
+    "scroll": 375
+  },
+  {
+    "name": "desk",
+    "width": 390,
+    "scroll": 390
+  },
+  {
+    "name": "desk",
+    "width": 768,
+    "scroll": 768
+  },
+  {
+    "name": "desk",
+    "width": 1024,
+    "scroll": 1024
+  },
+  {
+    "name": "desk",
+    "width": 1280,
+    "scroll": 1280
+  },
+  {
+    "name": "desk",
+    "width": 1440,
+    "scroll": 1440,
+    "visibleMs": 284
+  },
+  {
+    "name": "patients",
+    "width": 320,
+    "scroll": 320
+  },
+  {
+    "name": "patients",
+    "width": 375,
+    "scroll": 375
+  },
+  {
+    "name": "patients",
+    "width": 390,
+    "scroll": 390
+  },
+  {
+    "name": "patients",
+    "width": 768,
+    "scroll": 768
+  },
+  {
+    "name": "patients",
+    "width": 1024,
+    "scroll": 1024
+  },
+  {
+    "name": "patients",
+    "width": 1280,
+    "scroll": 1280
+  },
+  {
+    "name": "patients",
+    "width": 1440,
+    "scroll": 1440,
+    "visibleMs": 221
+  },
+  {
+    "name": "registration",
+    "width": 320,
+    "scroll": 320
+  },
+  {
+    "name": "registration",
+    "width": 375,
+    "scroll": 375
+  },
+  {
+    "name": "registration",
+    "width": 390,
+    "scroll": 390
+  },
+  {
+    "name": "registration",
+    "width": 768,
+    "scroll": 768
+  },
+  {
+    "name": "registration",
+    "width": 1024,
+    "scroll": 1024
+  },
+  {
+    "name": "registration",
+    "width": 1280,
+    "scroll": 1280
+  },
+  {
+    "name": "registration",
+    "width": 1440,
+    "scroll": 1440,
+    "visibleMs": 199
+  },
+  {
+    "name": "laboratory",
+    "width": 320,
+    "scroll": 320
+  },
+  {
+    "name": "laboratory",
+    "width": 375,
+    "scroll": 375
+  },
+  {
+    "name": "laboratory",
+    "width": 390,
+    "scroll": 390
+  },
+  {
+    "name": "laboratory",
+    "width": 768,
+    "scroll": 768
+  },
+  {
+    "name": "laboratory",
+    "width": 1024,
+    "scroll": 1024
+  },
+  {
+    "name": "laboratory",
+    "width": 1280,
+    "scroll": 1280
+  },
+  {
+    "name": "laboratory",
+    "width": 1440,
+    "scroll": 1440,
+    "visibleMs": 308
+  },
+  {
+    "name": "admin",
+    "width": 320,
+    "scroll": 320
+  },
+  {
+    "name": "admin",
+    "width": 375,
+    "scroll": 375
+  },
+  {
+    "name": "admin",
+    "width": 390,
+    "scroll": 390
+  },
+  {
+    "name": "admin",
+    "width": 768,
+    "scroll": 768
+  },
+  {
+    "name": "admin",
+    "width": 1024,
+    "scroll": 1024
+  },
+  {
+    "name": "admin",
+    "width": 1280,
+    "scroll": 1280
+  },
+  {
+    "name": "admin",
+    "width": 1440,
+    "scroll": 1440,
+    "visibleMs": 378
+  },
+  {
+    "name": "follow-ups",
+    "width": 320,
+    "scroll": 320
+  },
+  {
+    "name": "follow-ups",
+    "width": 375,
+    "scroll": 375
+  },
+  {
+    "name": "follow-ups",
+    "width": 390,
+    "scroll": 390
+  },
+  {
+    "name": "follow-ups",
+    "width": 768,
+    "scroll": 768
+  },
+  {
+    "name": "follow-ups",
+    "width": 1024,
+    "scroll": 1024
+  },
+  {
+    "name": "follow-ups",
+    "width": 1280,
+    "scroll": 1280
+  },
+  {
+    "name": "follow-ups",
+    "width": 1440,
+    "scroll": 1440,
+    "visibleMs": 341
+  },
+  {
+    "name": "portal",
+    "width": 320,
+    "scroll": 320
+  },
+  {
+    "name": "portal",
+    "width": 375,
+    "scroll": 375
+  },
+  {
+    "name": "portal",
+    "width": 390,
+    "scroll": 390
+  },
+  {
+    "name": "portal",
+    "width": 768,
+    "scroll": 768
+  },
+  {
+    "name": "portal",
+    "width": 1024,
+    "scroll": 1024
+  },
+  {
+    "name": "portal",
+    "width": 1280,
+    "scroll": 1280
+  },
+  {
+    "name": "portal",
+    "width": 1440,
+    "scroll": 1440,
+    "visibleMs": 203
+  }
+]

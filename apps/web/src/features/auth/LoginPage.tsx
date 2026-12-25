@@ -40,20 +40,10 @@ export function LoginPage() {
   if (ready && user) return <Navigate to="/" replace />;
 
   return (
-    <div className="grid min-h-screen bg-paper md:grid-cols-[1.1fr_0.9fr]">
-      <section className="hidden flex-col justify-between bg-[#13242b] px-12 py-12 text-white md:flex">
-        <div className="font-serif text-4xl">Dignity</div>
-        <div>
-          <p className="max-w-md font-serif text-5xl leading-tight">The outpatient day, on one desk.</p>
-          <p className="mt-4 max-w-sm text-sm leading-6 text-white/70">
-            Register the patient, keep the queue in step with the doctor, and leave a prescription that can be printed and found again.
-          </p>
-        </div>
-        <p className="text-xs text-white/40">Single clinic · Asia/Kolkata</p>
-      </section>
-      <section className="flex items-center justify-center px-6 py-12">
+    <main className="grid min-h-dvh place-items-center bg-paper px-4 py-8">
+      <section className="w-full max-w-md rounded-lg border border-line bg-card p-5 sm:p-8">
         <form
-          className="w-full max-w-sm"
+          className="w-full"
           onSubmit={form.handleSubmit(async (values) => {
             if (frontendPreview) {
               setError('Sign-in is unavailable. The staging backend is not connected yet.');
@@ -68,8 +58,8 @@ export function LoginPage() {
             }
           })}
         >
-          <div className="font-serif text-4xl md:hidden">Dignity</div>
-          <h1 className="mt-2 font-serif text-3xl">Sign in</h1>
+          <div className="text-lg font-bold tracking-tight text-teal-dark">Dignity 9</div>
+          <h1 className="mt-4 text-2xl">Sign in</h1>
           <p className="mt-1 text-sm text-slate-500">
             {frontendPreview ? 'Staging preview: sign-in is unavailable until the backend is connected.' : 'Use the staff account issued for this clinic.'}
           </p>
@@ -87,8 +77,8 @@ export function LoginPage() {
               {form.formState.isSubmitting ? 'Signing in…' : 'Enter clinic'}
             </Button>
           </div>
-          {(import.meta.env.DEV || frontendPreview || stagingDemo) && <div className="mt-8 rounded-2xl border border-line bg-card p-4 text-sm">
-            <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
+          {(import.meta.env.DEV || frontendPreview || stagingDemo) && <div className="mt-5 border-t border-line pt-4 text-sm">
+            <div className="font-semibold text-ink">
               {stagingDemo ? 'Staging test accounts' : frontendPreview ? 'Local demo accounts' : 'Pilot accounts'}
             </div>
             {stagingDemo && <p className="mt-1 text-slate-500">Click an email to fill both fields. Use fictional patient data only.</p>}
@@ -96,12 +86,12 @@ export function LoginPage() {
             <p className="mt-1 text-slate-500">Password for each: {displayedPassword}</p>
             <ul className="mt-3 space-y-1">
               {(stagingDemo ? stagingAccounts : localAccounts).map(([role, account]) => (
-                <li key={account} className="flex justify-between gap-3">
+                <li key={account} className="flex flex-wrap items-center justify-between gap-x-3">
                   <span>{role}</span>
                   {frontendPreview ? <span>{account}</span> : (
                     <button
                       type="button"
-                      className="text-teal underline-offset-2 hover:underline"
+                      className="min-h-8 break-all text-left text-teal-dark underline-offset-2 hover:underline"
                       disabled={form.formState.isSubmitting}
                       onClick={() => {
                         setError('');
@@ -117,6 +107,6 @@ export function LoginPage() {
           </div>}
         </form>
       </section>
-    </div>
+    </main>
   );
 }

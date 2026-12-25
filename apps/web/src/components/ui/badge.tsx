@@ -25,8 +25,8 @@ const badgeStyles: Record<string, string> = {
 
 export function Badge({ value, children, className }: { value: string; children?: ReactNode; className?: string }) {
   return (
-    <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide', badgeStyles[value] ?? 'bg-stone-200 text-stone-700', className)}>
-      {children ?? value.replaceAll('_', ' ')}
+    <span className={cn('inline-flex rounded-md px-2 py-0.5 text-xs font-semibold', badgeStyles[value] ?? 'bg-stone-200 text-stone-700', className)}>
+      {children ?? value[0]?.toUpperCase() + value.slice(1).toLowerCase().replaceAll('_', ' ')}
     </span>
   );
 }

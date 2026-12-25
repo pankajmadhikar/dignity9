@@ -233,7 +233,7 @@ function VisitConsultation({ id }: { id: string }) {
       }
       const message = err instanceof Error ? err.message : 'Could not save';
       const outcomeUnknown = finalize && (!(err instanceof ApiError) || err.status >= 500);
-      setError(outcomeUnknown ? 'Approval was not confirmed. Retry this same review to check the result without issuing a duplicate.'
+      setError(outcomeUnknown ? 'We couldn’t tell if the prescription was approved. Click the approval button again without making any changes. This won’t create a second prescription.'
         : automaticDraft ? `Automatic draft saving stopped. Your edits are still open. ${message}` : message);
     } finally {
       setBusy(false);
@@ -351,23 +351,27 @@ function VisitConsultation({ id }: { id: string }) {
   const patient = data.visit.patient;
 
   return (
-    <div className="mx-auto grid max-w-6xl grid-cols-1 items-start gap-4 xl:grid-cols-[300px_minmax(0,1fr)]">
-      <div className="min-w-0 space-y-3 break-words">
-        <Card className="p-4">
+    <div className="mx-auto grid max-w-7xl grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(13rem,0.34fr)_minmax(0,1fr)]">
+      <aside aria-label="Patient and visit context" className="min-w-0 break-words rounded-lg border border-line bg-card lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-auto">
+        <Card className="rounded-none border-0 p-4">
           <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{patient.patientCode}</div>
           <h2 className="font-serif text-3xl leading-tight">{patient.fullName}</h2>
           <p className="text-sm text-slate-500">{patientLine(patient)}</p>
-          {patient.dateOfBirth && <p className="text-sm text-slate-500">Born {formatDay(patient.dateOfBirth)}</p>}
-          {patient.mobile && <p className="text-sm text-slate-500">{formatMobile(patient.mobile)}</p>}
-          {patient.allergies && <p className="mt-2 text-sm text-rose-800">Allergies: {patient.allergies}</p>}
-          {patient.medicalHistory && data.access === 'clinical' && <p className="mt-2 text-sm">{patient.medicalHistory}</p>}
+          {(patient.dateOfBirth || patient.mobile) && <p className="mt-1 text-xs text-slate-600">
+            {[patient.dateOfBirth && `Born ${formatDay(patient.dateOfBirth)}`, patient.mobile && formatMobile(patient.mobile)].filter(Boolean).join(' · ')}
+          </p>}
+          {patient.allergies && <p className="mt-2 text-sm text-rose-800"><strong>Allergies:</strong> {patient.allergies}</p>}
+          {patient.medicalHistory && data.access === 'clinical' && <details className="mt-2 text-sm">
+            <summary className="font-medium">Medical history</summary>
+            <p className="mt-1 whitespace-pre-wrap">{patient.medicalHistory}</p>
+          </details>}
           <div className="mt-2 flex flex-wrap items-center gap-3">
             {data.access === 'clinical' && <Button ref={historyButton} variant="secondary" onClick={() => setHistoryOpen(true)}>Patient history</Button>}
             <Link className="text-sm text-teal underline" to={`/patients/${patient.id}`}>Full profile</Link>
           </div>
         </Card>
-        <Card className="p-4">
-          <h3 className="font-serif text-xl">This visit</h3>
+        <Card className="rounded-none border-x-0 border-b-0 p-4">
+          <h3 className="text-base">Current vitals</h3>
           <ul className="mt-2 space-y-2 text-sm">
             {data.visit.vitals.slice(0, 1).map((vital) => (
               <li key={vital.id}>
@@ -416,6 +420,7 @@ function VisitConsultation({ id }: { id: string }) {
             </div>
           )}
         </Card>
+        <div className={data.visit.alerts.length ? 'space-y-2 px-4 pb-4' : undefined}>
         {data.visit.alerts.map((alert) => (
           <Banner key={alert.id} tone={alert.severity === 'HIGH' ? 'error' : 'info'}>
             {alert.message}
@@ -436,7 +441,8 @@ function VisitConsultation({ id }: { id: string }) {
             )}
           </Banner>
         ))}
-      </div>
+        </div>
+      </aside>
 
       <Card className="min-w-0 p-4 sm:p-5" onChangeCapture={(event) => {
         if (event.target instanceof HTMLElement && event.target.closest('[data-editor-preference], [data-template-controls]')) return;
@@ -457,7 +463,7 @@ function VisitConsultation({ id }: { id: string }) {
           <fieldset disabled={busy} className="min-w-0 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="font-serif text-3xl">Consultation</h2>
+                <h2 className="text-xl">Visit workspace</h2>
                 <p className="text-sm text-slate-500">{formatWhen(data.visit.createdAt)} · {data.visit.doctor?.name ?? user?.name}</p>
               </div>
               <Badge value={locked ? 'APPROVED' : 'DRAFT'}>
@@ -466,7 +472,6 @@ function VisitConsultation({ id }: { id: string }) {
             </div>
             {notice && <Banner tone="info">{notice}</Banner>}
             {error && <Banner>{error}</Banner>}
-            {dirty && <p role="status" className="text-sm text-slate-600">{busy ? 'Saving changes…' : 'Unsaved changes in this tab'}</p>}
             {canStart && queue && <Button disabled={busy} onClick={() => void startVisit(queue.id)}>Start consultation</Button>}
             {locked && (
               <Banner tone="info">
@@ -475,7 +480,14 @@ function VisitConsultation({ id }: { id: string }) {
               </Banner>
             )}
             {clinical && !locked && <p className="text-sm text-slate-600">Save a draft to resume later. Approval requires a complaint or clinical finding. Name any medicine row you start.</p>}
-            <h3 className="font-serif text-2xl">Complaints and findings</h3>
+            <nav aria-label="Consultation sections" className="section-links border-b border-line pb-1">
+              {[['findings', 'Findings'], ['prescription', 'Prescription'], ['tests', 'Lab tests'], ['follow-up', 'Follow-up']].map(([section, label]) => (
+                <button key={section} type="button" className="min-h-9 underline-offset-4 hover:underline" onClick={() => {
+                  document.getElementById(`visit-${section}`)?.focus();
+                }}>{label}</button>
+              ))}
+            </nav>
+            <h3 id="visit-findings" tabIndex={-1} className="text-lg">Complaints and findings</h3>
             <Field label="Chief complaint">
               <CatalogueInput inputRef={complaintInput} kind="SYMPTOM" label="Chief complaint" maxLength={500} value={complaint} disabled={busy || locked || !clinical} onChange={(value) => { setComplaint(value); setDirty(true); }} />
             </Field>
@@ -492,7 +504,7 @@ function VisitConsultation({ id }: { id: string }) {
               </div>
             )}
             <Field label="Symptoms">
-              <TextArea value={symptoms} maxLength={4000} placeholder="Add symptoms above, or edit and remove entries here." disabled={locked || !clinical} onChange={(event) => setSymptoms(event.target.value)} />
+              <TextArea rows={2} className="min-h-16" value={symptoms} maxLength={4000} placeholder="Add symptoms above, or edit and remove entries here." disabled={locked || !clinical} onChange={(event) => setSymptoms(event.target.value)} />
             </Field>
             {(symptomDuration || (clinical && !locked)) && <Field label="Visit-wide symptom duration (optional)">
               <TextInput list="symptom-duration" value={symptomDuration} disabled={locked || !clinical} onChange={(event) => setSymptomDuration(event.target.value)} />
@@ -505,17 +517,17 @@ function VisitConsultation({ id }: { id: string }) {
               <Button variant="secondary" disabled={!diagnosisChoice.trim()} onClick={() => addDiagnosis(diagnosisChoice)}>Add diagnosis</Button>
             </div>}
             <Field label="Diagnosis">
-              <TextArea maxLength={1000} value={diagnosis} placeholder="Enter or edit diagnoses, one per line." disabled={locked || !clinical} onChange={(event) => setDiagnosis(event.target.value)} />
+              <TextArea rows={2} className="min-h-16" maxLength={1000} value={diagnosis} placeholder="Enter or edit diagnoses, one per line." disabled={locked || !clinical} onChange={(event) => setDiagnosis(event.target.value)} />
             </Field>
-            <details className="space-y-3">
+            <details className="space-y-3 rounded-md bg-paper p-3">
               <summary className="cursor-pointer text-sm font-medium">Examination, clinical notes and treatment plan</summary>
               <Field label="Examination"><TextArea value={examination} disabled={locked || !clinical} onChange={(event) => setExamination(event.target.value)} /></Field>
               <Field label="Clinical notes"><TextArea value={clinicalNotes} disabled={locked || !clinical} onChange={(event) => setClinicalNotes(event.target.value)} /></Field>
               <Field label="Treatment plan"><TextArea value={treatmentPlan} disabled={locked || !clinical} onChange={(event) => setTreatmentPlan(event.target.value)} /></Field>
             </details>
 
-            <div>
-              <div className="mb-2 font-serif text-2xl">Prescription</div>
+            <section className="work-section" aria-labelledby="visit-prescription">
+              <h3 id="visit-prescription" tabIndex={-1} className="text-lg">Prescription</h3>
               {clinical && !locked && (
                 <div className="mb-3" data-template-controls>
                   <PrescriptionTemplates items={items} occupied={items.filter(hasMedicineDetails).length} onApply={(template) => {
@@ -527,11 +539,10 @@ function VisitConsultation({ id }: { id: string }) {
               )}
               <div className="space-y-3">
                 {items.map((item, index) => (
-                  <fieldset key={index} disabled={locked || !clinical} className="min-w-0 rounded-xl border border-line bg-white p-3">
-                    <legend className="px-1 text-xs font-semibold text-slate-600">Medicine {index + 1}</legend>
+                  <fieldset key={index} disabled={locked || !clinical} className="min-w-0 rounded-md border border-line bg-paper/60 p-3">
+                    <legend className="px-1 text-sm font-semibold text-slate-700">Medicine {index + 1}</legend>
                     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                       <Field label="Medicine name"><CatalogueInput inputRef={(input) => { medicineInputs.current[index] = input; }} kind="MEDICINE" label="Medicine name" value={item.medicineName} disabled={busy || locked || !clinical} onChange={(value) => updateItem(index, 'medicineName', value)} /></Field>
-                      <Field label="Formulation"><TextInput list="formulation-options" value={item.formulation ?? ''} onChange={(event) => updateItem(index, 'formulation', event.target.value)} /></Field>
                       <Field label="Strength"><TextInput value={item.strength ?? ''} onChange={(event) => updateItem(index, 'strength', event.target.value)} /></Field>
                       <Field label="Dose"><TextInput value={item.dosage ?? ''} onChange={(event) => updateItem(index, 'dosage', event.target.value)} /></Field>
                       <Field label="Frequency"><TextInput value={item.frequency ?? ''} onChange={(event) => updateItem(index, 'frequency', event.target.value)} /></Field>
@@ -540,8 +551,6 @@ function VisitConsultation({ id }: { id: string }) {
                         {Object.entries(timingLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                       </Select></Field>
                       <Field label="Duration"><TextInput value={item.duration ?? ''} onChange={(event) => updateItem(index, 'duration', event.target.value)} /></Field>
-                      <Field label="Route"><TextInput value={item.route ?? ''} onChange={(event) => updateItem(index, 'route', event.target.value)} /></Field>
-                      <Field label="Quantity"><TextInput value={item.quantity ?? ''} onChange={(event) => updateItem(index, 'quantity', event.target.value)} /></Field>
                     </div>
                     <div className="mt-2"><Field label="Medicine instructions">
                       <TextInput value={item.instructions ?? ''} onChange={(event) => updateItem(index, 'instructions', event.target.value)} onKeyDown={(event) => {
@@ -551,6 +560,17 @@ function VisitConsultation({ id }: { id: string }) {
                         }
                       }} />
                     </Field></div>
+                    <details className="mt-2 text-sm">
+                      <summary className="py-1 font-medium text-teal-dark">
+                        Formulation, route and quantity
+                        {[item.formulation, item.route, item.quantity].some(Boolean) && <span className="break-words text-slate-600"> · {[item.formulation, item.route, item.quantity].filter(Boolean).join(' · ')}</span>}
+                      </summary>
+                      <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                        <Field label="Formulation"><TextInput list="formulation-options" value={item.formulation ?? ''} onChange={(event) => updateItem(index, 'formulation', event.target.value)} /></Field>
+                        <Field label="Route"><TextInput value={item.route ?? ''} onChange={(event) => updateItem(index, 'route', event.target.value)} /></Field>
+                        <Field label="Quantity"><TextInput value={item.quantity ?? ''} onChange={(event) => updateItem(index, 'quantity', event.target.value)} /></Field>
+                      </div>
+                    </details>
                     {clinical && !locked && (items.length > 1 || hasMedicineDetails(item)) && (
                       <div className="mt-2 flex flex-wrap gap-1">
                         <Button type="button" variant="ghost" disabled={index === 0} aria-label={`Move medicine ${index + 1} up`} onClick={() => moveMedicine(index, -1)}>Move up</Button>
@@ -569,10 +589,10 @@ function VisitConsultation({ id }: { id: string }) {
                   Add medicine
                 </Button>
               )}
-            </div>
+            </section>
 
-            <div>
-              <h3 className="font-serif text-2xl">Laboratory tests</h3>
+            <section className="work-section" aria-labelledby="visit-tests">
+              <h3 id="visit-tests" tabIndex={-1} className="text-lg">Laboratory tests</h3>
               <div className="mt-2 flex flex-wrap gap-2">
                 {labTests.map((test) => (
                   <button key={test} className="rounded-full bg-stone-200 px-3 py-1 text-xs" onClick={() => {
@@ -600,9 +620,9 @@ function VisitConsultation({ id }: { id: string }) {
                   </Button>
                 </div>
               )}
-            </div>
-            <div className="space-y-3">
-              <h3 className="font-serif text-2xl">Advice and follow-up</h3>
+            </section>
+            <section className="work-section" aria-labelledby="visit-follow-up">
+              <h3 id="visit-follow-up" tabIndex={-1} className="text-lg">Advice and follow-up</h3>
               <Field label="Prescription instructions">
                 <TextArea value={prescriptionNotes} disabled={locked || !clinical} onChange={(event) => setPrescriptionNotes(event.target.value)} />
               </Field>
@@ -621,7 +641,7 @@ function VisitConsultation({ id }: { id: string }) {
                   <TextInput value={followUpInstructions} disabled={locked || !clinical} onChange={(event) => setFollowUpInstructions(event.target.value)} />
                 </Field>
               </div>
-            </div>
+            </section>
 
             {correcting && (
               <Field label="Reason for the correction">
@@ -630,7 +650,7 @@ function VisitConsultation({ id }: { id: string }) {
             )}
 
             {clinical && (
-              <div className="sticky bottom-16 z-10 flex flex-wrap gap-2 border-t border-line bg-card py-2 md:bottom-0">
+              <div className="z-10 flex flex-wrap items-center gap-2 border-t border-line bg-card py-2 sm:sticky sm:bottom-0">
                 {!locked && data.visit.consultation?.status !== 'FINALIZED' && (
                   <Button variant="secondary" disabled={busy} onClick={() => void save(false)}>Save draft</Button>
                 )}

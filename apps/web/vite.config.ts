@@ -15,11 +15,11 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       manifest: {
-        name: 'Dignity Clinic',
-        short_name: 'Dignity',
+        name: 'Dignity 9',
+        short_name: 'Dignity 9',
         description: 'Outpatient records, queue, and prescriptions',
-        theme_color: '#0c6b66',
-        background_color: '#f3efe6',
+        theme_color: '#116458',
+        background_color: '#f5f7f8',
         display: 'standalone',
         start_url: '/',
         icons: [

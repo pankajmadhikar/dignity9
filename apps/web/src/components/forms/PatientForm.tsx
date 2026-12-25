@@ -134,6 +134,7 @@ export function PatientForm({
     <form onChange={() => setDuplicates(null)} onSubmit={form.handleSubmit((values) => save(values, false))}>
       <fieldset className="min-w-0 space-y-4" disabled={isSubmitting}>
       <div className="grid gap-3 sm:grid-cols-2">
+        <p className="text-sm text-slate-600 sm:col-span-2">Enter name, mobile, and either a date of birth or an age.</p>
         <Field label="Full name (required)">
           <TextInput autoFocus maxLength={120} aria-invalid={Boolean(errors.fullName)} {...form.register('fullName')} />
         </Field>
@@ -158,7 +159,7 @@ export function PatientForm({
         )}
       </div>
       {Object.entries(errors).map(([field, issue]) => <p key={field} role="alert" className="text-sm text-rose-800">{issue.message}</p>)}
-      <details className="rounded-xl border border-line bg-white px-3 py-2">
+      <details className="rounded-md bg-paper px-3 py-2">
         <summary className="cursor-pointer text-sm font-medium">Address and emergency contact</summary>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <Field label="Address">
@@ -178,7 +179,8 @@ export function PatientForm({
       {canEditHistory && <Field label="Medical history, if provided">
         <TextArea {...form.register('medicalHistory')} />
       </Field>}
-      <div className="flex flex-wrap gap-4 text-sm">
+      <fieldset className="flex flex-wrap gap-x-4 gap-y-2 border-t border-line pt-3 text-sm">
+        <legend className="pr-2 font-medium">Messaging consent (optional)</legend>
         <label className="flex items-center gap-2">
           <input type="checkbox" {...form.register('consentWhatsapp')} />
           WhatsApp consent
@@ -187,7 +189,7 @@ export function PatientForm({
           <input type="checkbox" {...form.register('consentSms')} />
           SMS consent
         </label>
-      </div>
+      </fieldset>
       {duplicates && (
         <Banner>
           <p>A matching patient already exists. Open that profile, or confirm this is a different person.</p>

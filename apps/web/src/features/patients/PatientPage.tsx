@@ -63,10 +63,10 @@ function PatientChart({ id }: { id: string }) {
   const history = visitAfter ? historyQuery.data : chart;
 
   return (
-    <div className="mx-auto grid max-w-5xl grid-cols-1 gap-5 lg:grid-cols-[320px_minmax(0,1fr)]">
+    <div className="mx-auto max-w-6xl space-y-4">
       <Card className="min-w-0 break-words p-5">
         <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{patient.patientCode}</div>
-        <h2 className="font-serif text-3xl leading-tight">{patient.fullName}</h2>
+        <h2 className="text-2xl leading-tight">{patient.fullName}</h2>
         <p className="text-sm text-slate-500">{patientLine(patient)} · {formatMobile(patient.mobile)}</p>
         {patient.dateOfBirth && <p className="text-sm text-slate-500">Born {formatDay(patient.dateOfBirth)}</p>}
         {patient.allergies && <p className="mt-3 text-sm text-rose-800">Allergies: {patient.allergies}</p>}
@@ -107,7 +107,8 @@ function PatientChart({ id }: { id: string }) {
           </div>
         )}
         {canEdit && (
-          <div className="mt-3 space-y-2 text-xs text-slate-600">
+          <details open={Boolean(link)} className="mt-3 space-y-2 text-sm text-slate-600">
+            <summary className="font-medium text-teal-dark">Patient link history</summary>
             <p>New links include prescriptions already approved and lab reports already reviewed.</p>
             {link && linksQuery.data?.links.some((item) => item.id === link.id) && <p className="break-all">Share this expiring link: {link.url}</p>}
             {(shareError || linksQuery.error) && <Banner>{shareError || linksQuery.error?.message}</Banner>}
@@ -129,7 +130,7 @@ function PatientChart({ id }: { id: string }) {
                 }}>Revoke</Button>
               </div>
             ))}
-          </div>
+          </details>
         )}
         {editing && (
           <div className="mt-4">
@@ -159,6 +160,12 @@ function PatientChart({ id }: { id: string }) {
           </div>
         )}
       </Card>
+      <nav aria-label="Patient record sections" className="section-links">
+        <a href="#patient-visits">Visits</a>
+        {canEdit && <a href="#patient-follow-ups">Follow-ups</a>}
+        <a href="#patient-laboratory">Laboratory</a>
+        <a href="#patient-documents">Documents</a>
+      </nav>
       <div className="min-w-0 space-y-4 break-words">
         {chart.alerts.length > 0 && (
           <div className="space-y-2">
@@ -169,7 +176,7 @@ function PatientChart({ id }: { id: string }) {
             ))}
           </div>
         )}
-        <Card className="p-5">
+        <Card id="patient-visits" className="p-4 sm:p-5">
           <h3 className="font-serif text-2xl">Visits</h3>
           <ul className="mt-3 divide-y divide-line">
             {history?.visits.map((visit) => (
@@ -209,7 +216,7 @@ function PatientChart({ id }: { id: string }) {
             </nav>
           )}
         </Card>
-        {canEdit && <Card className="p-5">
+        {canEdit && <Card id="patient-follow-ups" className="p-4 sm:p-5">
           <h3 className="font-serif text-2xl">Follow-up history</h3>
           <ul className="mt-3 space-y-2 text-sm">
             {chart.followUps.map((task) => (
@@ -221,7 +228,7 @@ function PatientChart({ id }: { id: string }) {
             {chart.followUps.length === 0 && <li className="text-slate-500">No follow-ups recorded.</li>}
           </ul>
         </Card>}
-        <Card className="p-5">
+        <Card id="patient-laboratory" className="p-4 sm:p-5">
           <h3 className="font-serif text-2xl">Laboratory</h3>
           <Link className="text-sm text-teal underline" to={`/labs?patientId=${encodeURIComponent(patient.id)}`}>Find laboratory orders for this patient</Link>
           <ul className="mt-3 space-y-3">
@@ -243,7 +250,7 @@ function PatientChart({ id }: { id: string }) {
             {chart.labOrders.length === 0 && <li className="text-sm text-slate-500">No laboratory orders.</li>}
           </ul>
         </Card>
-        <Card className="p-5">
+        <Card id="patient-documents" className="p-4 sm:p-5">
           <h3 className="font-serif text-2xl">Documents</h3>
           {canEdit && (
             <form

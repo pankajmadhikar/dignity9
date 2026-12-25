@@ -1,0 +1,7 @@
+# 05 — Responsive and accessibility evidence
+
+Chrome on macOS tested **320, 375, 390, 768, 1024, 1280 and 1440 px**. Each width covered 14 views: sign-in, Today, desk, directory, registration, consultation, prescription editor, prescription review dialog, history dialog, patient chart, lab, clinic admin, tasks and patient portal. The [before](screenshots/layout-before.json) and [after](screenshots/layout-after.json) runs each recorded 98 document width checks with no horizontal page overflow. These checks measure the document; they do not automatically detect clipping inside every component.
+
+The eight Playwright workflows ran at desktop and again with a 390×844 touch viewport. The browser tests cover patient lookup via arrow keys and Enter, in-editor section focus, keyboard expansion of medicine details, adding a medicine with Enter, Escape and focus return from history, the leave dialog, and approval. At narrow widths navigation wraps, patient details stay associated with the correct worklist entry, and dialogs fit the viewport with internal scrolling. See [mobile review dialog](screenshots/after-review-dialog-390.jpg) and [tablet consultation](screenshots/after-consultation-768.jpg).
+
+The redesign uses labeled forms, a skip link, semantic navigation and headings, visible focus, written status labels and standard Radix dialog behavior. This is targeted keyboard and layout evidence, not a WCAG conformance or screen-reader report. Physical handset browsers, Safari/Firefox, zoom/reflow at 200% and assistive-device testing remain open.

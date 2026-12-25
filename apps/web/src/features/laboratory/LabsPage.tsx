@@ -40,11 +40,11 @@ export function LabsPage() {
   }, [search]);
 
   return (
-    <div className="mx-auto max-w-3xl space-y-3">
+    <div className="mx-auto max-w-5xl space-y-4">
       {(error || labs.error) && <Banner>{error || labs.error?.message}</Banner>}
       {notice && <Banner tone="info">{notice}</Banner>}
-      <p className="text-sm text-slate-500">Upload the laboratory file against the order. The report stays tied to that patient and visit.</p>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <p className="text-sm text-slate-600">Find an order, verify the patient and visit, then attach or review the report.</p>
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_14rem]">
         <Field label="Find laboratory orders"><TextInput value={search} maxLength={120} disabled={busy}
           onChange={(event) => setSearch(event.target.value)} placeholder="Patient name, mobile, code, visit ID or test" /></Field>
         <Field label="Worklist"><Select value={view} disabled={busy} onChange={(event) => { setView(event.target.value); setPages([]); }}>
@@ -54,24 +54,20 @@ export function LabsPage() {
       {patientId && <Link className="text-sm text-teal underline" to="/labs" onClick={() => setPages([])}>Show all patients</Link>}
       {(labs.isPending || search.trim() !== term) && <p role="status">Loading laboratory orders…</p>}
       {labs.isSuccess && search.trim() === term && orders.length === 0 && <Card className="p-5 text-sm text-slate-500">No matching laboratory orders.</Card>}
-      {search.trim() === term && orders.map((order) => (
-        <Card key={order.id} className="min-w-0 break-words p-4">
+      {search.trim() === term && orders.length > 0 && <div className="worklist">
+      {orders.map((order) => (
+        <article key={order.id} className="min-w-0 break-words p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="font-medium">{order.testName}</div>
-              <div className="text-sm text-slate-500">
-                {order.patient && (
-                  <Link className="underline" to={`/patients/${order.patient.id}`}>{order.patient.fullName}</Link>
-                )}
-                {order.patient ? ` · ${order.patient.patientCode} · ${patientLine(order.patient)}` : ''}
-              </div>
-              <div className="text-xs text-slate-500">Visit {formatWhen(order.visit.createdAt)}</div>
+              {order.patient && <h2 className="text-base"><Link className="text-teal-dark hover:underline" to={`/patients/${order.patient.id}`}>{order.patient.fullName}</Link></h2>}
+              <p className="text-sm text-slate-600">{order.patient ? `${order.patient.patientCode} · ${patientLine(order.patient)} · ` : ''}Visit {formatWhen(order.visit.createdAt)}</p>
+              <p className="mt-1 text-sm font-semibold">{order.testName}</p>
             </div>
             <Badge value={order.status} />
           </div>
-          <ul className="mt-2 space-y-1 text-sm">
+          <ul className="divide-y divide-line text-sm">
             {order.reports.map((report) => (
-              <li key={report.id} className="flex flex-wrap items-center justify-between gap-2">
+              <li key={report.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
                 {user?.role === 'RECEPTIONIST' && !report.reviewedAt
                   ? <span>{report.fileName}</span>
                   : <a className="text-teal underline" href={`/api/lab-reports/${report.id}/file`} target="_blank" rel="noreferrer">{report.fileName}</a>}
@@ -109,7 +105,7 @@ export function LabsPage() {
             ))}
           </ul>
            {view === 'open' && <form
-            className="mt-3 flex flex-wrap items-center gap-2"
+            className="mt-3 grid items-end gap-3 rounded-md bg-paper p-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.75fr)_auto]"
             onSubmit={async (event) => {
                event.preventDefault();
                if (inFlight.current) return;
@@ -144,12 +140,13 @@ export function LabsPage() {
               }
             }}
           >
-             <input aria-label={`Report file for ${order.testName}`} name="file" type="file" accept={allowedFiles.join(',')} required disabled={busy} className="max-w-full text-sm" />
-             <TextInput aria-label="Laboratory name" name="laboratory" placeholder="Laboratory name (optional)" disabled={busy} className="max-w-48" />
+             <Field label="Report file"><input aria-label={`Report file for ${order.testName}`} name="file" type="file" accept={allowedFiles.join(',')} required disabled={busy} className="w-full min-w-0 text-sm" /></Field>
+             <Field label="Laboratory name (optional)"><TextInput aria-label="Laboratory name" name="laboratory" disabled={busy} /></Field>
              <Button disabled={busy}>Upload report</Button>
            </form>}
-        </Card>
+        </article>
       ))}
+      </div>}
       {progress !== null && <p role="status">{progress < 100 ? `Uploading report: ${progress}%` : 'Upload transferred. Saving report…'}</p>}
       {(pages.length > 0 || labs.data?.nextAfter) && <nav aria-label="Laboratory order pages" className="flex flex-wrap gap-2">
         <Button variant="secondary" disabled={busy || !pages.length} onClick={() => setPages(pages.slice(0, -1))}>Previous orders</Button>

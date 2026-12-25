@@ -5,8 +5,7 @@
 body {
   margin: 0;
   min-height: 100vh;
-  background: #f3efe6;
-  color: #1a2332;
+  @apply bg-paper text-ink antialiased;
 }
 
 button,
@@ -23,4 +22,21 @@ textarea {
 input[type='date'],
 input[type='number'] {
   color-scheme: light;
+}
+
+@layer base {
+  h1, h2, h3 { @apply font-semibold tracking-tight; }
+  :where(a, button, input, select, textarea, summary):focus-visible {
+    outline: 2px solid #116458;
+    outline-offset: 2px;
+  }
+  summary { @apply cursor-pointer; }
+  [id] { scroll-margin-top: 7rem; }
+}
+
+@layer components {
+  .worklist { @apply min-w-0 divide-y divide-line rounded-lg border border-line bg-card; }
+  .section-links { @apply flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-medium text-teal-dark; }
+  .section-links a { @apply inline-flex min-h-9 items-center underline-offset-4 hover:underline; }
+  .work-section { @apply min-w-0 space-y-3 border-t border-line pt-5; }
 }

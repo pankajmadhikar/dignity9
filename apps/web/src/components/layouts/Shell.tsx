@@ -3,10 +3,12 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { Activity, ClipboardList, FlaskConical, LayoutDashboard, LogOut, Settings2, Users } from 'lucide-react';
 import { api } from '@/services/api';
 import { useAuth } from '@/features/auth/auth-context';
+import { DoctorProfileDialog } from '@/features/auth/DoctorProfileDialog';
 import { useRealtime } from '@/features/queue/realtime';
 import type { Role } from '@/types';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field, Modal, TextInput } from '@/components/ui';
 import { formatDay, todayYmd } from '@/lib/format';
+import hospitalLogo from '../../../../api/src/assets/dignity9-hospital.png';
 
 const links: Array<{ to: string; label: string; icon: typeof Users; roles: Role[] }> = [
   { to: '/doctor', label: 'Today', icon: LayoutDashboard, roles: ['DOCTOR'] },
@@ -22,6 +24,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const { connected, online } = useRealtime();
   const location = useLocation();
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const visible = links.filter((link) => user && link.roles.includes(user.role));
   const title = location.pathname.startsWith('/consult')
     ? 'Consultation'
@@ -35,11 +38,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
       <aside className="border-b border-line bg-card md:sticky md:top-0 md:h-dvh md:overflow-y-auto md:border-b-0 md:border-r">
         <div className="flex items-center justify-between gap-3 px-4 py-3 md:items-start md:py-5">
           <div className="min-w-0">
-            <div className="text-lg font-bold tracking-tight text-teal-dark">Dignity 9</div>
+            <img src={hospitalLogo} alt="Dignity 9 Multispeciality Hospital" className="w-32 max-w-full" />
             <div className="truncate text-xs text-slate-600">{clinic?.name ?? 'Clinic workspace'}</div>
           </div>
           <div className="md:hidden">
-            <AccountMenu onPassword={() => setPasswordOpen(true)} onLogout={logout} />
+            <AccountMenu onPassword={() => setPasswordOpen(true)} onLogout={logout} onProfile={user?.role === 'DOCTOR' ? () => setProfileOpen(true) : undefined} />
           </div>
         </div>
         <nav aria-label="Clinic navigation" className="grid grid-cols-3 gap-1 px-3 pb-3 md:grid-cols-1">
@@ -65,7 +68,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </div>
             <div className="hidden items-center gap-2 border-l border-line pl-3 text-sm md:flex">
               <span className="hidden max-w-44 truncate lg:inline">{user?.name}</span>
-              <AccountMenu onPassword={() => setPasswordOpen(true)} onLogout={logout} />
+              <AccountMenu onPassword={() => setPasswordOpen(true)} onLogout={logout} onProfile={user?.role === 'DOCTOR' ? () => setProfileOpen(true) : undefined} />
             </div>
           </div>
         </header>
@@ -77,14 +80,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
         <main id="clinic-content" tabIndex={-1} className="mx-auto min-w-0 max-w-[90rem] px-3 py-4 sm:px-6 sm:py-6">{children}</main>
       </div>
       {passwordOpen && <PasswordDialog onClose={() => setPasswordOpen(false)} />}
+      {profileOpen && user?.role === 'DOCTOR' && <DoctorProfileDialog onClose={() => setProfileOpen(false)} />}
     </div>
   );
 }
 
-function AccountMenu({ onPassword, onLogout }: { onPassword: () => void; onLogout: () => void | Promise<void> }) {
+function AccountMenu({ onPassword, onLogout, onProfile }: { onPassword: () => void; onLogout: () => void | Promise<void>; onProfile?: () => void }) {
   return <DropdownMenu>
     <DropdownMenuTrigger className="min-h-10 rounded-md border border-line px-3 text-sm font-medium hover:bg-paper">Account</DropdownMenuTrigger>
     <DropdownMenuContent>
+      {onProfile && <DropdownMenuItem onSelect={onProfile}>Prescription profile</DropdownMenuItem>}
       <DropdownMenuItem onSelect={onPassword}>Change password</DropdownMenuItem>
       <DropdownMenuItem onSelect={() => void onLogout()}><LogOut size={14} aria-hidden="true" /> Sign out</DropdownMenuItem>
     </DropdownMenuContent>

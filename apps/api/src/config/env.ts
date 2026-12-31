@@ -40,9 +40,14 @@ const schema = z.object({
   SMS_API_URL: z.string().optional(),
   SMS_API_KEY: z.string().optional(),
   SENTRY_DSN: z.string().optional(),
+  LAB_PAYMENT_PAYEE: z.string().trim().min(1).max(120).optional(),
+  LAB_PAYMENT_QR_PNG_BASE64: z.string().max(32_768).regex(/^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/).optional(),
   ENABLE_REMINDER_DELIVERY: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
 }).superRefine((value, context) => {
   const issue = (key: keyof typeof value, message: string) => context.addIssue({ code: 'custom', path: [key], message });
+  if (Boolean(value.LAB_PAYMENT_PAYEE) !== Boolean(value.LAB_PAYMENT_QR_PNG_BASE64)) {
+    issue('LAB_PAYMENT_QR_PNG_BASE64', 'Configure the approved lab QR and payee together');
+  }
   if (value.STORAGE_DRIVER === 's3') {
     for (const key of ['S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'] as const) {
       if (!value[key]?.trim()) issue(key, 'Required for S3');
@@ -90,6 +95,8 @@ const configuration = schema.safeParse({
   SMS_API_URL: process.env.SMS_API_URL,
   SMS_API_KEY: process.env.SMS_API_KEY,
   SENTRY_DSN: process.env.SENTRY_DSN,
+  LAB_PAYMENT_PAYEE: process.env.LAB_PAYMENT_PAYEE,
+  LAB_PAYMENT_QR_PNG_BASE64: process.env.LAB_PAYMENT_QR_PNG_BASE64,
   ENABLE_REMINDER_DELIVERY: process.env.ENABLE_REMINDER_DELIVERY,
 });
 

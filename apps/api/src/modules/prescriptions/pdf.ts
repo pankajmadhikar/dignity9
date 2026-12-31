@@ -1,11 +1,15 @@
 import type { Response } from 'express';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import PDFDocument from 'pdfkit';
-import type { Clinic, Patient, Prescription, User } from '@prisma/client';
+import type { Clinic, Patient, Prescription, User, Vital } from '@prisma/client';
+import { signatureStrokes } from '../../utils/signature';
 import { formatMobile } from '../../utils/domain';
 import { ageSex } from '../consultations/shared';
 
 type Item = {
   medicineName: string;
+  brandName?: string | null;
   formulation?: string | null;
   strength?: string | null;
   dosage?: string | null;
@@ -25,11 +29,17 @@ export type PrescriptionPdf = {
   doctorName: string;
   specialty?: string | null;
   registrationNo?: string | null;
+  doctorPhone?: string | null;
   patientName: string;
   patientCode: string;
   ageSex: string;
   mobile: string;
   visitDate: string;
+  approvedDate?: string | null;
+  chiefComplaint?: string | null;
+  symptoms?: string | null;
+  examination?: string | null;
+  vitals?: string[];
   diagnosis?: string | null;
   notes?: string | null;
   followUpDate?: string | null;
@@ -37,6 +47,9 @@ export type PrescriptionPdf = {
   tests: string[];
   items: Item[];
 };
+
+const logo = readFileSync(join(__dirname, '../../assets/dignity9-hospital.png'));
+const palette = { brown: '#57382d', red: '#9f2328', navy: '#202a43', muted: '#556070', cream: '#f8f1e6' };
 
 export function mealTimingLabel(value?: string | null) {
   switch (value) {
@@ -48,20 +61,26 @@ export function mealTimingLabel(value?: string | null) {
 }
 
 export function prescriptionPrintData(
-  prescription: Pick<Prescription, 'version' | 'diagnosis' | 'notes' | 'followUpDate' | 'followUpInstructions'>,
+  prescription: Pick<Prescription, 'version' | 'diagnosis' | 'notes' | 'followUpDate' | 'followUpInstructions' | 'approvedAt'>,
   visit: {
     clinic: Clinic;
     patient: Patient;
     createdAt: Date;
+    chiefComplaint?: string | null;
+    symptoms?: string | null;
+    examination?: string | null;
+    vital?: Pick<Vital, 'systolic' | 'diastolic' | 'pulse' | 'spo2' | 'temperatureC' | 'weightKg' | 'heightCm'>;
     labOrders: { testName: string }[];
   },
-  doctor: Pick<User, 'name' | 'registrationNo' | 'specialty'>,
+  doctor: Pick<User, 'name' | 'registrationNo' | 'specialty' | 'prescriptionPhone'>,
   items: Item[],
 ): PrescriptionPdf {
   const { clinic, patient } = visit;
-  const when = new Intl.DateTimeFormat('en-IN', {
+  const dateFormat = new Intl.DateTimeFormat('en-IN', {
     timeZone: clinic.timezone, day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
-  }).format(visit.createdAt);
+    timeZoneName: 'short',
+  });
+  const vital = visit.vital;
   return {
     clinicName: clinic.name,
     clinicAddress: clinic.address,
@@ -70,41 +89,76 @@ export function prescriptionPrintData(
     doctorName: doctor.name,
     specialty: doctor.specialty,
     registrationNo: doctor.registrationNo,
+    doctorPhone: doctor.prescriptionPhone,
     patientName: patient.fullName,
     patientCode: patient.patientCode,
     ageSex: ageSex(patient, visit.createdAt),
     mobile: formatMobile(patient.mobile),
-    visitDate: `${when} · v${prescription.version}`,
+    visitDate: `${dateFormat.format(visit.createdAt)} · v${prescription.version}`,
+    approvedDate: prescription.approvedAt ? dateFormat.format(prescription.approvedAt) : null,
+    chiefComplaint: visit.chiefComplaint ?? null,
+    symptoms: visit.symptoms ?? null,
+    examination: visit.examination ?? null,
+    vitals: vital ? [
+      vital.systolic != null && vital.diastolic != null ? `BP ${vital.systolic}/${vital.diastolic} mmHg` : null,
+      vital.pulse != null ? `Pulse ${vital.pulse} bpm` : null,
+      vital.spo2 != null ? `SpO2 ${vital.spo2}%` : null,
+      vital.temperatureC != null ? `Temp ${Math.round((vital.temperatureC * 9 / 5 + 32) * 10) / 10} °F` : null,
+      vital.weightKg != null ? `Weight ${vital.weightKg} kg` : null,
+      vital.heightCm != null ? `Height ${vital.heightCm} cm` : null,
+    ].filter((value): value is string => value !== null) : [],
     diagnosis: prescription.diagnosis,
     notes: prescription.notes,
     followUpDate: prescription.followUpDate?.toISOString().slice(0, 10) ?? null,
     followUpInstructions: prescription.followUpInstructions,
     tests: visit.labOrders.map((order) => order.testName),
-    items: items.map(({ medicineName, formulation, strength, dosage, route, frequency, duration, quantity, instructions, mealTiming }) => ({
-      medicineName, formulation, strength, dosage, route, frequency, duration, quantity, instructions, mealTiming,
+    items: items.map(({ medicineName, brandName, formulation, strength, dosage, route, frequency, duration, quantity, instructions, mealTiming }) => ({
+      medicineName, brandName: brandName ?? null, formulation, strength, dosage, route, frequency, duration, quantity, instructions, mealTiming,
     })),
   };
 }
 
-export function streamPrescription(res: Response, data: PrescriptionPdf) {
-  const doc = new PDFDocument({ size: 'A4', margin: 48 });
+export function streamPrescription(res: Response, data: PrescriptionPdf, signedMark?: unknown) {
+  const doc = new PDFDocument({ size: 'A4', margins: { top: 64, right: 48, bottom: 60, left: 48 } });
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `inline; filename="prescription-${data.patientCode}.pdf"`);
   doc.pipe(res);
 
-  doc.save();
-  doc.rect(0, 0, doc.page.width, 96).fill('#0c6b66');
-  doc.restore();
-  doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(20).text(data.clinicName, 48, 26, { width: 340 });
-  doc.font('Helvetica').fontSize(9);
-  doc.text(data.clinicAddress || 'Outpatient department', 48, 54, { width: 340 });
-  doc.text([data.clinicPhone, data.clinicEmail].filter(Boolean).join('   ·   '), 48, 70, { width: 340 });
-  doc.font('Helvetica-Bold').fontSize(12).text(data.doctorName, 390, 28, { width: 160, align: 'right' });
-  doc.font('Helvetica').fontSize(9).fillColor('#e7f4f2');
-  if (data.specialty) doc.text(data.specialty, 390, 48, { width: 160, align: 'right' });
-  if (data.registrationNo) doc.text(`Reg. ${data.registrationNo}`, 390, 64, { width: 160, align: 'right' });
+  function stationery(continued: boolean) {
+    doc.save();
+    doc.rect(0, 0, 13, doc.page.height).fill(palette.brown);
+    doc.rect(13, doc.page.height - 38, doc.page.width - 13, 38).fill(palette.brown);
+    doc.opacity(0.065).image(logo, 135, 350, { width: 325 });
+    doc.restore();
+    doc.font('Helvetica').fontSize(9).fillColor('#ffffff')
+      .text('dignity9hospital.com', 48, doc.page.height - 24, { lineBreak: false });
+    if (continued) {
+      doc.font('Helvetica-Bold').fontSize(10).fillColor(palette.navy)
+        .text(`Prescription continued · ${data.patientCode}`, 48, 32, { lineBreak: false });
+    }
+    doc.x = 48;
+    doc.y = doc.page.margins.top;
+  }
+  stationery(false);
+  doc.on('pageAdded', () => stationery(true));
 
-  let y = 118;
+  const doctorDetails = [data.specialty, data.registrationNo ? `Reg. ${data.registrationNo}` : null, data.doctorPhone]
+    .filter((line): line is string => Boolean(line));
+  const nameHeight = doc.font('Helvetica-Bold').fontSize(11).heightOfString(data.doctorName, { width: 180 });
+  doc.font('Helvetica').fontSize(9);
+  const detailsHeight = doctorDetails.reduce((height, line) => height + doc.heightOfString(line, { width: 180 }), 0);
+  const headerHeight = Math.max(98, 37 + nameHeight + detailsHeight);
+  doc.rect(13, 0, doc.page.width - 13, headerHeight).fill(palette.cream);
+  doc.rect(348, 0, doc.page.width - 348, headerHeight).fill(palette.brown);
+  doc.image(logo, 48, 15, { width: 220 });
+  doc.font('Helvetica-Bold').fontSize(11).fillColor('#ffffff')
+    .text(data.doctorName, 367, 23, { width: 180, align: 'right' });
+  doc.font('Helvetica').fontSize(9);
+  for (const line of doctorDetails) doc.text(line, { width: 180, align: 'right' });
+  doc.font('Helvetica-Bold').fontSize(10).fillColor(palette.navy).text(data.clinicName, 48, headerHeight + 11, { width: 499 });
+  const contacts = [data.clinicAddress, data.clinicPhone, data.clinicEmail].filter(Boolean).join(' · ');
+  if (contacts) doc.font('Helvetica').fontSize(9).fillColor(palette.muted).text(contacts, { width: 499 });
+  let y = Math.max(132, doc.y + 10);
   doc.fillColor('#1a2332').font('Helvetica-Bold').fontSize(13).text(data.patientName, 48, y, { width: 300 });
   const patientLineY = doc.y + 4;
   doc.font('Helvetica').fontSize(10).fillColor('#526072').text(`${data.patientCode}    ${data.ageSex}    ${data.mobile}`, 48, patientLineY, { width: 300 });
@@ -115,21 +169,27 @@ export function streamPrescription(res: Response, data: PrescriptionPdf) {
   y += 16;
 
   function ensureSpace(height: number) {
-    if (y + height <= 750) return;
+    if (y + height <= doc.page.height - doc.page.margins.bottom) return;
     doc.addPage();
-    doc.fillColor('#0c6b66').font('Helvetica-Bold').fontSize(12).text('Prescription continued', 48, 48);
-    doc.fillColor('#526072').font('Helvetica').fontSize(9)
-      .text(`${data.patientName} · ${data.patientCode} · ${data.visitDate}`, 48, doc.y + 4, { width: 499 });
-    y = doc.y + 18;
+    y = doc.y;
   }
 
-  if (data.diagnosis) {
-    doc.fillColor('#7a8694').fontSize(8).font('Helvetica-Bold').text('DIAGNOSIS', 48, y);
-    doc.fillColor('#1a2332').font('Helvetica').fontSize(11).text(data.diagnosis, 48, y + 12, { width: 499 });
+  function clinicalSection(label: string, text?: string | null) {
+    if (!text) return;
+    ensureSpace(38);
+    doc.fillColor(palette.red).fontSize(8).font('Helvetica-Bold').text(label, 48, y);
+    doc.fillColor(palette.navy).font('Helvetica').fontSize(11).text(text, 48, y + 12, { width: 499 });
     y = doc.y + 14;
   }
 
-  doc.fillColor('#0c6b66').font('Helvetica-Bold').fontSize(18).text('Rx', 48, y);
+  clinicalSection('CHIEF COMPLAINT', data.chiefComplaint);
+  clinicalSection('SYMPTOMS', data.symptoms);
+  clinicalSection('EXAMINATION FINDINGS', data.examination);
+  clinicalSection('RECORDED VITALS', data.vitals?.join(' · '));
+  clinicalSection('DIAGNOSIS', data.diagnosis);
+
+  ensureSpace(54);
+  doc.fillColor(palette.red).font('Helvetica-Bold').fontSize(18).text('Rx', 48, y);
   y += 26;
 
   if (!data.items.length) {
@@ -138,7 +198,8 @@ export function streamPrescription(res: Response, data: PrescriptionPdf) {
   }
 
   data.items.forEach((item, index) => {
-    const title = [item.medicineName, item.strength, item.formulation].filter(Boolean).join(' · ');
+    const name = item.brandName ? `${item.brandName} (${item.medicineName})` : item.medicineName;
+    const title = [name, item.strength, item.formulation].filter(Boolean).join(' · ');
     const numberedTitle = `${index + 1}.  ${title}`;
     const detail = [
       item.dosage,
@@ -189,16 +250,27 @@ export function streamPrescription(res: Response, data: PrescriptionPdf) {
     y = doc.y + 12;
   }
 
-  ensureSpace(80);
-  y = Math.max(y + 20, 670);
-  doc.moveTo(370, y).lineTo(540, y).strokeColor('#1a2332').stroke();
-  doc.font('Helvetica').fontSize(9).fillColor('#526072').text(data.doctorName, 360, y + 6, { width: 180, align: 'right' });
-  doc.text('Approved in Dignity Clinic', 360, y + 20, { width: 180, align: 'right' });
-  doc.fontSize(8).fillColor('#8b95a1').text(
-    'This document is for the named patient and treating clinic. Configured measurement alerts support review and are not a diagnosis.',
-    48,
-    770,
-    { width: 500, align: 'left' },
-  );
+  const mark = signatureStrokes.safeParse(signedMark);
+  ensureSpace(mark.success ? 145 : 100);
+  y += 16;
+  if (mark.success) {
+    doc.save().lineWidth(1.35).lineCap('round').lineJoin('round');
+    for (const [start, ...points] of mark.data) {
+      doc.moveTo(392 + start[0] / 4, y + start[1] / 4);
+      for (const [x, offsetY] of points) doc.lineTo(392 + x / 4, y + offsetY / 4);
+      doc.stroke(palette.navy);
+    }
+    doc.restore();
+    y += 48;
+  }
+  doc.moveTo(270, y).lineTo(547, y).strokeColor(palette.brown).stroke();
+  doc.font('Helvetica-Bold').fontSize(11).fillColor(palette.navy).text(data.doctorName, 270, y + 8, { width: 277, align: 'right' });
+  doc.font('Helvetica').fontSize(9).fillColor(palette.muted);
+  if (data.registrationNo) doc.text(`Registration: ${data.registrationNo}`, { width: 277, align: 'right' });
+  doc.text(data.approvedDate
+    ? `${mark.success ? 'Signed on approval' : 'Approved electronically'} · ${data.approvedDate}`
+    : 'Approved in Dignity 9', { width: 277, align: 'right' });
+  doc.fontSize(8).text('For the named patient and treating clinic. Measurement alerts support review and are not a diagnosis.',
+    48, doc.y + 14, { width: 499 });
   doc.end();
 }

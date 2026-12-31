@@ -4,10 +4,10 @@ export default {
   theme: {
     extend: {
       colors: {
-        paper: '#f5f7f8',
-        ink: '#172833',
-        teal: { DEFAULT: '#116458', dark: '#09473e', soft: '#e6f4ef' },
-        line: '#d7e1e5',
+        paper: '#faf7f3',
+        ink: '#202a43',
+        teal: { DEFAULT: '#9f2328', dark: '#752026', soft: '#f8e9e7' },
+        line: '#e4dad3',
         card: '#ffffff',
       },
       fontFamily: {

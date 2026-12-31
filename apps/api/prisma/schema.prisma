@@ -155,6 +155,7 @@ model User {
   role           Role
   specialty      String?
   registrationNo String?
+  prescriptionPhone String?
   isActive       Boolean  @default(true)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
@@ -170,6 +171,7 @@ model User {
   reportsReviewed LabReport[]    @relation("ReportReviewer")
   followUps       FollowUpTask[] @relation("FollowUpDoctor")
   documents       Document[]     @relation("DocumentUploader")
+  doctorSignature DoctorSignature?
 
   @@index([clinicId, role])
 }
@@ -342,15 +344,29 @@ model Prescription {
   visit  Visit              @relation(fields: [visitId], references: [id], onDelete: Cascade)
   doctor User               @relation("PrescriptionDoctor", fields: [doctorId], references: [id])
   items  PrescriptionItem[]
+  signedMark PrescriptionSignature?
 
   @@unique([visitId, version])
   @@unique([visitId, approvalKey])
+}
+
+model DoctorSignature {
+  doctorId String @id
+  strokes  Json
+  doctor   User   @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+}
+
+model PrescriptionSignature {
+  prescriptionId String       @id
+  strokes        Json
+  prescription   Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
 }
 
 model PrescriptionItem {
   id             String  @id @default(cuid())
   prescriptionId String
   medicineName   String
+  brandName      String?
   formulation    String?
   strength       String?
   dosage         String?

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { Banner, Button, Field, TextInput } from '@/components/ui';
 import { useAuth } from '@/features/auth/auth-context';
 import { api } from '@/services/api';
+import hospitalLogo from '../../../../api/src/assets/dignity9-hospital.png';
 
 const schema = z.object({
   email: z.string().trim().email('Enter the staff email'),
@@ -58,7 +59,7 @@ export function LoginPage() {
             }
           })}
         >
-          <div className="text-lg font-bold tracking-tight text-teal-dark">Dignity 9</div>
+          <img src={hospitalLogo} alt="Dignity 9 Multispeciality Hospital" className="w-56 max-w-full" />
           <h1 className="mt-4 text-2xl">Sign in</h1>
           <p className="mt-1 text-sm text-slate-500">
             {frontendPreview ? 'Staging preview: sign-in is unavailable until the backend is connected.' : 'Use the staff account issued for this clinic.'}
@@ -106,6 +107,20 @@ export function LoginPage() {
             </ul>
           </div>}
         </form>
+        <details className="mt-5 border-t border-line pt-4 text-sm">
+          <summary className="cursor-pointer font-semibold text-teal-dark">Hospital gallery</summary>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            <figure>
+              <img src="/hospital/hospital-reception.jpg" alt="Dignity 9 hospital reception and main corridor" loading="lazy" className="aspect-square w-full rounded-lg object-cover" />
+              <figcaption className="mt-1">Hospital reception</figcaption>
+            </figure>
+            <figure>
+              <img src="/hospital/hospital-opening.jpg" alt="Ribbon cutting at the opening of Dignity 9 Hospital" loading="lazy" className="aspect-square w-full rounded-lg object-cover" />
+              <figcaption className="mt-1">Hospital opening</figcaption>
+            </figure>
+          </div>
+          <a className="mt-3 inline-block font-medium text-teal-dark underline" href="https://dignity9hospital.com/gallery/" target="_blank" rel="noreferrer">View the hospital gallery</a>
+        </details>
       </section>
     </main>
   );

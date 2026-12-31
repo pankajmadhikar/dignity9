@@ -7,6 +7,7 @@ import { audit, clientIp, emitQueue, HttpError, persistVitalAlerts, prisma } fro
 import { recordReminderDispatch } from '../../jobs/reminder-dispatch';
 import { authed, canViewClinical, parse, requireAuth, requireRole, wrap } from '../../middleware/auth';
 import { consultationBody } from '../../utils/schemas';
+import { signatureStrokes } from '../../utils/signature';
 import { snapshot, ownVisit, assertDoctorOwns, visitFollowUp } from './shared';
 import { prescriptionPrintData } from '../prescriptions/pdf';
 import { vitalBody } from '../vitals/schema';
@@ -372,6 +373,7 @@ async function saveConsultation(
       const latest = visit.prescriptions[0];
       const items = (body.items ?? latest?.items ?? []).map((item, index) => ({
         medicineName: item.medicineName,
+        brandName: item.brandName ?? null,
         formulation: item.formulation ?? null,
         strength: item.strength ?? null,
         dosage: item.dosage ?? null,
@@ -386,6 +388,13 @@ async function saveConsultation(
       const tests = new Map(visit.labOrders.map((order) => [order.testName.toLowerCase(), order.testName]));
       for (const name of labTests) if (!tests.has(name.toLowerCase())) tests.set(name.toLowerCase(), name);
       const version = latest?.status === 'APPROVED' && finalize ? latest.version + 1 : latest?.version ?? 1;
+      const approvedAt = finalize ? new Date() : null;
+      const signingDoctor = finalize ? await tx.user.findFirst({
+        where: { id: user.id, clinicId: user.clinicId, role: 'DOCTOR', isActive: true },
+        select: { name: true, registrationNo: true, specialty: true, prescriptionPhone: true, doctorSignature: { select: { strokes: true } } },
+      }) : null;
+      if (finalize && !signingDoctor) throw new HttpError(403, 'Doctor account is unavailable');
+      const signature = signatureStrokes.safeParse(signingDoctor?.doctorSignature?.strokes);
       const prescriptionFields = {
         diagnosis: data.diagnosis,
         notes: body.prescriptionNotes === undefined ? latest?.notes ?? null : body.prescriptionNotes,
@@ -397,10 +406,18 @@ async function saveConsultation(
         ...prescriptionFields,
         approvalKey,
         approvalDigest,
-        printSnapshot: finalize ? prescriptionPrintData(
-          { ...prescriptionFields, version },
-          { ...visit, labOrders: [...tests.values()].map((testName) => ({ testName })) },
-          user,
+        signedMark: signature.success ? { create: { strokes: signature.data } } : undefined,
+        printSnapshot: signingDoctor ? prescriptionPrintData(
+          { ...prescriptionFields, version, approvedAt },
+          {
+            ...visit,
+            chiefComplaint: body.chiefComplaint === undefined ? visit.chiefComplaint : body.chiefComplaint,
+            symptoms: data.symptoms,
+            examination: data.examination,
+            vital: visit.vitals[0],
+            labOrders: [...tests.values()].map((testName) => ({ testName })),
+          },
+          signingDoctor,
           items,
         ) as Prisma.InputJsonValue : undefined,
       };
@@ -412,7 +429,7 @@ async function saveConsultation(
             ...shared,
             status: finalize ? 'APPROVED' : 'DRAFT',
             version,
-            approvedAt: finalize ? new Date() : null,
+            approvedAt,
             items: { create: items },
           },
         });
@@ -424,7 +441,7 @@ async function saveConsultation(
           data: {
             ...shared,
             status: finalize ? 'APPROVED' : 'DRAFT',
-            approvedAt: finalize ? new Date() : null,
+            approvedAt,
             items: { create: items },
           },
         });

@@ -36,6 +36,7 @@ export function CatalogueEditor() {
     <Card className="p-5">
       <h2 className="font-serif text-2xl">Consultation suggestions</h2>
       <p className="my-2 text-sm text-slate-500">Enter clinic-approved names, one per line. These appear as suggestions during consultation.</p>
+      {kind === 'MEDICINE' && <p className="my-2 text-sm text-slate-500">For a branded medicine, enter <code>Brand | Generic name | Strength</code> on one line. Dose is entered by the doctor.</p>}
       {(error || catalogue.error) && <Banner>{error || catalogue.error?.message}</Banner>}
       {saved && <Banner tone="info">Suggestions saved.</Banner>}
       <form className="mt-3 space-y-3" onSubmit={async (event) => {

@@ -18,8 +18,8 @@ export default defineConfig({
         name: 'Dignity 9',
         short_name: 'Dignity 9',
         description: 'Outpatient records, queue, and prescriptions',
-        theme_color: '#116458',
-        background_color: '#f5f7f8',
+        theme_color: '#9f2328',
+        background_color: '#faf7f3',
         display: 'standalone',
         start_url: '/',
         icons: [

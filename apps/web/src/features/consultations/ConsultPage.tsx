@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link, useBlocker, useParams } from 'react-router-dom';
 import { api, ApiError } from '@/services/api';
 import { useAuth } from '@/features/auth/auth-context';
@@ -34,6 +35,7 @@ type SavedVisit = Pick<VisitPayload['visit'], 'chiefComplaint' | 'consultation' 
 
 const emptyItem = (): RxItem => ({
   medicineName: '',
+  brandName: '',
   strength: '',
   dosage: '',
   frequency: '',
@@ -184,6 +186,7 @@ function VisitConsultation({ id }: { id: string }) {
         .filter((item) => item.medicineName.trim())
         .map((item) => ({
           medicineName: item.medicineName.trim(),
+          brandName: item.brandName?.trim() || null,
           strength: item.strength || null,
           dosage: item.dosage || null,
           frequency: item.frequency || null,
@@ -481,6 +484,10 @@ function VisitConsultation({ id }: { id: string }) {
                 {clinical && <Button className="ml-3" variant="secondary" onClick={() => setCorrecting(true)}>Correct record</Button>}
               </Banner>
             )}
+            {locked && latestApproved && user?.role === 'DOCTOR'
+              && data.visit.doctor?.id === user.id
+              && data.visit.labOrders.some((order) => order.status !== 'CANCELLED')
+              && <LabPayment key={latestApproved.id} prescriptionId={latestApproved.id} />}
             {clinical && !locked && <p className="text-sm text-slate-600">Save a draft to resume later. Approval requires a complaint or clinical finding. Name any medicine row you start.</p>}
             <nav aria-label="Consultation sections" className="section-links border-b border-line pb-1">
               {[['findings', 'Findings'], ['prescription', 'Prescription'], ['tests', 'Lab tests'], ['follow-up', 'Follow-up']].map(([section, label]) => (
@@ -544,7 +551,21 @@ function VisitConsultation({ id }: { id: string }) {
                   <fieldset key={index} disabled={locked || !clinical} className="min-w-0 rounded-md border border-line bg-paper/60 p-3">
                     <legend className="px-1 text-sm font-semibold text-slate-700">Medicine {index + 1}</legend>
                     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                      <Field label="Medicine name"><CatalogueInput inputRef={(input) => { medicineInputs.current[index] = input; }} kind="MEDICINE" label="Medicine name" value={item.medicineName} disabled={busy || locked || !clinical} onChange={(value) => updateItem(index, 'medicineName', value)} /></Field>
+                      <Field label="Medicine name"><CatalogueInput inputRef={(input) => { medicineInputs.current[index] = input; }} kind="MEDICINE" label="Medicine name" value={item.medicineName} disabled={busy || locked || !clinical}
+                        onChange={(value) => updateItem(index, 'medicineName', value)}
+                        onSelect={(label) => {
+                          const parts = label.split('|').map((part) => part.trim());
+                          const [brand, generic, strength] = parts;
+                          const branded = parts.length === 3 && brand && generic && strength && strength.length <= 80;
+                          setItems((current) => current.map((row, rowIndex) => rowIndex !== index ? row : {
+                            ...row,
+                            medicineName: branded ? generic : label,
+                            brandName: branded ? brand : null,
+                            strength: branded ? strength : row.medicineName === label ? row.strength : '',
+                          }));
+                          setDirty(true);
+                        }} /></Field>
+                      <Field label="Brand (optional)"><TextInput maxLength={160} value={item.brandName ?? ''} disabled={locked || !clinical} onChange={(event) => updateItem(index, 'brandName', event.target.value)} /></Field>
                       <Field label="Strength"><TextInput value={item.strength ?? ''} onChange={(event) => updateItem(index, 'strength', event.target.value)} /></Field>
                       <Field label="Dose"><TextInput value={item.dosage ?? ''} onChange={(event) => updateItem(index, 'dosage', event.target.value)} /></Field>
                       <Field label="Frequency"><TextInput value={item.frequency ?? ''} onChange={(event) => updateItem(index, 'frequency', event.target.value)} /></Field>
@@ -694,12 +715,13 @@ function VisitConsultation({ id }: { id: string }) {
           {error && <Banner>{error}</Banner>}
           {complaint.trim() && <p>Complaint: {complaint}</p>}
           {symptoms.trim() && <p className="whitespace-pre-line">Symptoms: {symptoms}</p>}
+          {examination.trim() && <p className="whitespace-pre-line">Examination findings: {examination}</p>}
           {data.visit.vitals[0] && <p>Latest vitals: {vitalSummary(data.visit.vitals[0])}</p>}
           {diagnosis.trim() && <p className="whitespace-pre-line">Diagnosis: {diagnosis}</p>}
           {items.some((item) => item.medicineName.trim()) ? <ol className="list-decimal space-y-2 pl-5">
             {items.filter((item) => item.medicineName.trim()).map((item, index) => (
               <li key={index}>
-                <p className="font-semibold">{[item.medicineName, item.strength, item.formulation].filter(Boolean).join(' · ')}</p>
+                <p className="font-semibold">{[item.brandName ? `${item.brandName} (${item.medicineName})` : item.medicineName, item.strength, item.formulation].filter(Boolean).join(' · ')}</p>
                 <p>{[item.dosage, item.frequency, item.mealTiming && timingLabels[item.mealTiming], item.duration, item.route, item.quantity].filter(Boolean).join(' · ')}</p>
                 {item.instructions && <p>{item.instructions}</p>}
               </li>
@@ -708,6 +730,7 @@ function VisitConsultation({ id }: { id: string }) {
           {prescriptionNotes && <p>Patient advice: {prescriptionNotes}</p>}
           {(data.visit.labOrders.length > 0 || labTests.length > 0) && <p>Tests: {[...data.visit.labOrders.map((order) => order.testName), ...labTests].join(', ')}</p>}
           <p>{followUpDate ? `Follow-up: ${followUpDate}${followUpInstructions ? ` · ${followUpInstructions}` : ''}` : 'No follow-up scheduled.'}</p>
+          <p className="text-slate-600">Approval uses the name, registration details and any signature saved in your prescription profile.</p>
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="secondary" disabled={busy} onClick={closeReview}>Back to editing</Button>
             <Button disabled={busy} onClick={() => void save(true)}>{correcting ? 'Approve correction' : 'Approve and complete'}</Button>
@@ -755,7 +778,13 @@ function VisitConsultation({ id }: { id: string }) {
 
   function updateItem(index: number, key: keyof RxItem, value: string) {
     const fieldValue = key === 'mealTiming' && value === '' ? null : value;
-    setItems((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, [key]: fieldValue } : item)));
+    setItems((current) => current.map((item, itemIndex) => {
+      if (itemIndex !== index) return item;
+      if (key === 'medicineName' && item.brandName && item.medicineName !== value) {
+        return { ...item, medicineName: value, brandName: null, strength: '' };
+      }
+      return { ...item, [key]: fieldValue };
+    }));
     setDirty(true);
   }
 
@@ -770,6 +799,30 @@ function VisitConsultation({ id }: { id: string }) {
 }
 
 function hasMedicineDetails(item: RxItem) {
-  return [item.medicineName, item.formulation, item.strength, item.dosage, item.frequency, item.duration,
+  return [item.medicineName, item.brandName, item.formulation, item.strength, item.dosage, item.frequency, item.duration,
     item.route, item.quantity, item.instructions, item.mealTiming].some((value) => Boolean(value?.trim()));
+}
+
+function LabPayment({ prescriptionId }: { prescriptionId: string }) {
+  const [requested, setRequested] = useState(false);
+  const payment = useQuery({
+    queryKey: ['lab-payment', prescriptionId],
+    queryFn: ({ signal }) => api<{ payment: { payee: string; qr: string } | null }>(`/api/prescriptions/${prescriptionId}/lab-payment`, { signal }),
+    enabled: requested,
+    retry: false,
+  });
+
+  return (
+    <section className="space-y-2 rounded-lg border border-line bg-paper p-3 text-sm" aria-label="Lab payment">
+      <h3 className="font-semibold">Lab payment</h3>
+      {!requested && <Button variant="secondary" onClick={() => setRequested(true)}>Show payment QR</Button>}
+      {requested && payment.isPending && <p role="status">Loading payment QR…</p>}
+      {payment.isError && <Button variant="secondary" onClick={() => void payment.refetch()}>Retry loading payment QR</Button>}
+      {payment.data && (payment.data.payment ? <>
+        <p>Payee: {payment.data.payment.payee}</p>
+        <img src={payment.data.payment.qr} alt="Hospital lab payment QR code" width={200} height={200} className="bg-white p-2" />
+        <p>Confirm the amount with the lab. Scanning does not mark the order paid.</p>
+      </> : <p>Online lab payment is not set up. Please check with the lab.</p>)}
+    </section>
+  );
 }

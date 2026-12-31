@@ -81,6 +81,7 @@ export type QueueEntry = {
 
 export type RxItem = {
   medicineName: string;
+  brandName?: string | null;
   formulation?: string | null;
   strength?: string | null;
   dosage?: string | null;

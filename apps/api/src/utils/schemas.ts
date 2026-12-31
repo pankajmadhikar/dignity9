@@ -57,6 +57,7 @@ export const vitalBody = z.object({
 
 export const prescriptionItemBody = z.object({
   medicineName: z.string().trim().min(1, 'Enter the medicine name').max(160),
+  brandName: nullableText(160).optional(),
   formulation: nullableText(80),
   strength: nullableText(80),
   dosage: nullableText(80),

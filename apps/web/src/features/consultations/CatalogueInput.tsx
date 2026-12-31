@@ -4,12 +4,13 @@ import { useCatalogue, type Catalogue } from '@/features/analytics/CatalogueEdit
 
 type Kind = Catalogue['entries'][number]['kind'];
 
-export function CatalogueInput({ kind, label, value, onChange, onCommit, inputRef, maxLength = 160, disabled }: {
+export function CatalogueInput({ kind, label, value, onChange, onCommit, onSelect, inputRef, maxLength = 160, disabled }: {
   kind: Kind;
   label: string;
   value: string;
   onChange: (value: string) => void;
   onCommit?: (value: string) => void;
+  onSelect?: (value: string) => void;
   inputRef?: Ref<HTMLInputElement>;
   maxLength?: number;
   disabled?: boolean;
@@ -27,8 +28,9 @@ export function CatalogueInput({ kind, label, value, onChange, onCommit, inputRe
     : [];
   const open = options.length > 0;
 
-  function choose(text: string) {
-    onChange(text);
+  function choose(text: string, selected: boolean) {
+    if (selected && onSelect) onSelect(text);
+    else onChange(text);
     onCommit?.(text);
     setDismissed(true);
     setActive(-1);
@@ -64,7 +66,8 @@ export function CatalogueInput({ kind, label, value, onChange, onCommit, inputRe
             document.getElementById(`${listId}-${index}`)?.scrollIntoView?.({ block: 'nearest' });
           } else if (event.key === 'Enter' && (options[active] || (onCommit && typed))) {
             event.preventDefault();
-            choose(options[active]?.label ?? typed);
+            const option = options[active];
+            choose(option?.label ?? typed, Boolean(option));
           }
         }}
       />
@@ -73,7 +76,7 @@ export function CatalogueInput({ kind, label, value, onChange, onCommit, inputRe
           {options.map(({ label: option }, index) => (
             <li key={option} id={`${listId}-${index}`} role="option" aria-selected={active === index}
               className={`cursor-pointer break-words px-3 py-2 text-sm hover:bg-teal-soft ${active === index ? 'bg-teal-soft' : ''}`}
-              onMouseDown={(event) => event.preventDefault()} onClick={() => choose(option)}>{option}</li>
+              onMouseDown={(event) => event.preventDefault()} onClick={() => choose(option, true)}>{option}</li>
           ))}
         </ul>
       )}

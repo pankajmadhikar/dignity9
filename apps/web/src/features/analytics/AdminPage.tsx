@@ -6,6 +6,7 @@ import { formatWhen } from '@/lib/format';
 import { Banner, Button, Card, Field, Select, TextInput } from '@/components/ui';
 import { CatalogueEditor } from './CatalogueEditor';
 import { PrescriptionTemplates } from '@/features/consultations/PrescriptionTemplates';
+import type { ClinicInfo } from '@/types';
 
 type Analytics = {
   visits: { today: number; week: number; month: number };
@@ -23,6 +24,7 @@ type Staff = {
   role: string;
   specialty: string | null;
   registrationNo: string | null;
+  prescriptionPhone: string | null;
   isActive: boolean;
 };
 
@@ -37,7 +39,15 @@ type Rule = {
 };
 
 type Audit = { id: string; action: string; entityType: string; createdAt: string; userId: string | null };
-const emptyAccount = { name: '', email: '', password: '', role: 'RECEPTIONIST', specialty: '', registrationNo: '' };
+const emptyAccount = { name: '', email: '', password: '', role: 'RECEPTIONIST', specialty: '', registrationNo: '', prescriptionPhone: '' };
+const clinicFields = [
+  { key: 'name', label: 'Name', maxLength: 160 },
+  { key: 'phone', label: 'Phone', maxLength: 40 },
+  { key: 'address', label: 'Address', maxLength: 300 },
+  { key: 'email', label: 'Email', maxLength: undefined },
+  { key: 'registrationNo', label: 'Registration', maxLength: 80 },
+] as const;
+type ClinicForm = Record<(typeof clinicFields)[number]['key'], string>;
 
 export function AdminPage() {
   const { user, clinic, refresh } = useAuth();
@@ -59,8 +69,40 @@ export function AdminPage() {
   const [staffNotice, setStaffNotice] = useState('');
   const [staffBusy, setStaffBusy] = useState(false);
   const [editingStaff, setEditingStaff] = useState<Staff | null>(null);
-  const [clinicForm, setClinicForm] = useState({ name: '', address: '', phone: '', email: '', registrationNo: '' });
+  const [savedClinic, setSavedClinic] = useState<ClinicInfo | null>(null);
+  const [clinicDraft, setClinicDraft] = useState<ClinicForm | null>(null);
+  const [clinicSaving, setClinicSaving] = useState(false);
+  const [clinicNotice, setClinicNotice] = useState('');
+  const [clinicError, setClinicError] = useState('');
   const [account, setAccount] = useState(emptyAccount);
+  const currentClinic = savedClinic && savedClinic.id === clinic?.id ? savedClinic : clinic;
+  const clinicForm = clinicDraft ?? {
+    name: currentClinic?.name ?? '',
+    phone: currentClinic?.phone ?? '',
+    address: currentClinic?.address ?? '',
+    email: currentClinic?.email ?? '',
+    registrationNo: currentClinic?.registrationNo ?? '',
+  };
+
+  async function saveClinic() {
+    if (clinicSaving || !currentClinic) return;
+    setClinicSaving(true);
+    setClinicNotice('');
+    setClinicError('');
+    try {
+      const result = await api<{ clinic: ClinicInfo }>('/api/clinic', {
+        method: 'PATCH', body: JSON.stringify(clinicForm),
+      });
+      setSavedClinic(result.clinic);
+      setClinicDraft(null);
+      setClinicNotice('Clinic details saved.');
+      void refresh().catch(() => undefined);
+    } catch (err) {
+      setClinicError(err instanceof Error ? err.message : 'Could not save clinic details. Try again.');
+    } finally {
+      setClinicSaving(false);
+    }
+  }
 
   async function saveStaff(member: Staff | null, values: object) {
     if (staffBusy) return;
@@ -71,7 +113,9 @@ export function AdminPage() {
       await api(member ? `/api/users/${member.id}` : '/api/users', {
         method: member ? 'PATCH' : 'POST', body: JSON.stringify(values),
       });
-      setStaffNotice(member ? `Updated ${member.name}.` : 'Staff account created.');
+      setStaffNotice(member ? `Updated ${member.name}.` : account.role === 'DOCTOR'
+        ? 'Doctor account created. Share the sign-in email and initial password privately.'
+        : 'Staff account created.');
       setEditingStaff(null);
       setAccount(emptyAccount);
       await staffQuery.refetch();
@@ -81,18 +125,6 @@ export function AdminPage() {
       setStaffBusy(false);
     }
   }
-
-  useEffect(() => {
-    if (clinic) {
-      setClinicForm({
-        name: clinic.name ?? '',
-        address: clinic.address ?? '',
-        phone: clinic.phone ?? '',
-        email: clinic.email ?? '',
-        registrationNo: clinic.registrationNo ?? '',
-      });
-    }
-  }, [clinic]);
 
   useEffect(() => {
     if (rulesQuery.data) setRules(rulesQuery.data.rules);
@@ -158,22 +190,42 @@ export function AdminPage() {
 
       {isAdmin && (
         <Card id="clinic-details" className="p-4 sm:p-5">
-          <h2 className="font-serif text-2xl">Clinic</h2>
-          <form
-            className="mt-3 grid gap-3 sm:grid-cols-2"
-            onSubmit={async (event) => {
+          <h2 className="font-serif text-2xl">Clinic details</h2>
+          <p className="mt-1 text-sm text-slate-600">Manage the one clinic linked to this workspace.</p>
+          {currentClinic ? <>
+            <section aria-label="Saved clinic details" className="mt-3 rounded-lg border border-line bg-paper p-3">
+              <h3 className="font-semibold">Saved clinic details</h3>
+              <dl className="mt-2 grid gap-3 text-sm sm:grid-cols-2">
+                {clinicFields.map(({ key, label }) => (
+                  <div key={key} className="min-w-0">
+                    <dt className="text-slate-600">{label}</dt>
+                    <dd className="break-words font-medium">{currentClinic[key] || 'Not set'}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+            <form aria-label="Edit clinic details" className="mt-4 space-y-3" onSubmit={(event) => {
               event.preventDefault();
-              await api('/api/clinic', { method: 'PATCH', body: JSON.stringify(clinicForm) });
-              await refresh();
-            }}
-          >
-            <Field label="Name"><TextInput value={clinicForm.name} onChange={(event) => setClinicForm({ ...clinicForm, name: event.target.value })} /></Field>
-            <Field label="Phone"><TextInput value={clinicForm.phone} onChange={(event) => setClinicForm({ ...clinicForm, phone: event.target.value })} /></Field>
-            <Field label="Address"><TextInput value={clinicForm.address} onChange={(event) => setClinicForm({ ...clinicForm, address: event.target.value })} /></Field>
-            <Field label="Email"><TextInput value={clinicForm.email} onChange={(event) => setClinicForm({ ...clinicForm, email: event.target.value })} /></Field>
-            <Field label="Registration"><TextInput value={clinicForm.registrationNo} onChange={(event) => setClinicForm({ ...clinicForm, registrationNo: event.target.value })} /></Field>
-            <div className="flex items-end"><Button>Save clinic</Button></div>
-          </form>
+              void saveClinic();
+            }}>
+              <fieldset disabled={clinicSaving} className="grid min-w-0 gap-3 sm:grid-cols-2">
+                {clinicFields.map(({ key, label, maxLength }) => (
+                  <Field key={key} label={label}>
+                    <TextInput type={key === 'email' ? 'email' : key === 'phone' ? 'tel' : 'text'}
+                      value={clinicForm[key]} required={key === 'name'} minLength={key === 'name' ? 2 : undefined}
+                      maxLength={maxLength} onChange={(event) => {
+                        setClinicDraft({ ...clinicForm, [key]: event.target.value });
+                        setClinicNotice('');
+                        setClinicError('');
+                      }} />
+                  </Field>
+                ))}
+                <div className="flex items-end"><Button>{clinicSaving ? 'Saving clinic…' : 'Save clinic'}</Button></div>
+              </fieldset>
+              {clinicNotice && <Banner tone="info">{clinicNotice}</Banner>}
+              {clinicError && <Banner>{clinicError}</Banner>}
+            </form>
+          </> : <p className="mt-3 text-sm text-slate-600">No clinic details are available for this account.</p>}
         </Card>
       )}
 
@@ -228,6 +280,7 @@ export function AdminPage() {
               void saveStaff(editingStaff, {
                 ...account, email: editingStaff ? undefined : account.email, password: account.password || undefined,
                 specialty: account.specialty.trim() || null, registrationNo: account.registrationNo.trim() || null,
+                prescriptionPhone: account.role === 'DOCTOR' ? account.prescriptionPhone.trim() || null : undefined,
               });
             }}
           >
@@ -244,8 +297,12 @@ export function AdminPage() {
               </Select>
             </Field>
             <Field label="Specialty"><TextInput value={account.specialty} onChange={(event) => setAccount({ ...account, specialty: event.target.value })} /></Field>
-            {account.role === 'DOCTOR' && <Field label="Doctor registration number"><TextInput value={account.registrationNo} onChange={(event) => setAccount({ ...account, registrationNo: event.target.value })} /></Field>}
-            <div className="flex flex-wrap items-end gap-2"><Button>{staffBusy ? 'Saving…' : editingStaff ? 'Save staff changes' : 'Add staff'}</Button>
+            {account.role === 'DOCTOR' && <>
+              <Field label="Doctor registration number"><TextInput maxLength={80} value={account.registrationNo} onChange={(event) => setAccount({ ...account, registrationNo: event.target.value })} required /></Field>
+              <Field label="Work phone printed on prescriptions"><TextInput type="tel" maxLength={30} value={account.prescriptionPhone} onChange={(event) => setAccount({ ...account, prescriptionPhone: event.target.value })} /></Field>
+              <p className="text-sm text-slate-600 sm:col-span-2">Enter the doctor’s name as it should print. The doctor adds their signature after signing in.</p>
+            </>}
+            <div className="flex flex-wrap items-end gap-2"><Button>{staffBusy ? 'Saving…' : editingStaff ? 'Save staff changes' : account.role === 'DOCTOR' ? 'Create doctor account' : 'Add staff'}</Button>
               {editingStaff && <Button type="button" variant="ghost" onClick={() => { setEditingStaff(null); setAccount(emptyAccount); }}>Cancel editing</Button>}
             </div>
             </fieldset>
@@ -263,7 +320,7 @@ export function AdminPage() {
                     setStaffError('');
                     setStaffNotice('');
                     setAccount({ name: member.name, email: member.email, role: member.role, specialty: member.specialty ?? '',
-                      registrationNo: member.registrationNo ?? '', password: '' });
+                      registrationNo: member.registrationNo ?? '', prescriptionPhone: member.prescriptionPhone ?? '', password: '' });
                   }}>Edit</Button>
                   {member.id !== user?.id && (
                   <Button

@@ -27,7 +27,7 @@ input[type='number'] {
 @layer base {
   h1, h2, h3 { @apply font-semibold tracking-tight; }
   :where(a, button, input, select, textarea, summary):focus-visible {
-    outline: 2px solid #116458;
+    outline: 2px solid #9f2328;
     outline-offset: 2px;
   }
   summary { @apply cursor-pointer; }

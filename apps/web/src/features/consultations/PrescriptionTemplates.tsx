@@ -74,7 +74,7 @@ export function PrescriptionTemplates({ items, occupied, onApply }: {
           <ul className="list-disc space-y-1 pl-5">
             {chosen.items.map((item, index) => (
               <li key={index}>
-                <span className="font-medium">{[item.medicineName, item.strength, item.formulation].filter(Boolean).join(' · ')}</span>
+                <span className="font-medium">{[item.brandName ? `${item.brandName} (${item.medicineName})` : item.medicineName, item.strength, item.formulation].filter(Boolean).join(' · ')}</span>
                 <p>{[item.dosage, item.frequency, item.mealTiming?.toLowerCase().replaceAll('_', ' '), item.duration, item.route, item.quantity, item.instructions].filter(Boolean).join(' · ')}</p>
               </li>
             ))}

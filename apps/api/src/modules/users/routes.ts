@@ -2,14 +2,53 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { audit, clientIp, hashPassword, HttpError, prisma } from '../../lib';
 import { authed, parse, requireAuth, requireRole, wrap } from '../../middleware/auth';
+import { signatureStrokes } from '../../utils/signature';
 
 const router = Router();
 router.use(requireAuth);
 const password = z.string().min(8, 'Use at least 8 characters')
   .refine((value) => Buffer.byteLength(value) <= 72, 'Use at most 72 UTF-8 bytes');
 const staffFields = {
-  name: true, email: true, id: true, role: true, specialty: true, registrationNo: true, isActive: true,
+  name: true, email: true, id: true, role: true, specialty: true, registrationNo: true, prescriptionPhone: true, isActive: true,
 } as const;
+const workPhone = z.string().trim().regex(/^(?=.*\d)[+\d ().-]{6,30}$/, 'Enter a work phone number').nullable().optional();
+
+router.get('/doctor-profile', requireRole('DOCTOR'), wrap(async (req, res) => {
+  const user = authed(req);
+  const profile = await prisma.user.findFirst({
+    where: { id: user.id, clinicId: user.clinicId, isActive: true, role: 'DOCTOR' },
+    select: { name: true, specialty: true, registrationNo: true, prescriptionPhone: true, doctorSignature: { select: { strokes: true } } },
+  });
+  if (!profile) throw new HttpError(403, 'Doctor account is unavailable');
+  const { doctorSignature, ...details } = profile;
+  res.json({ ...details, signature: doctorSignature?.strokes ?? null });
+}));
+
+router.put('/doctor-profile/signature', requireRole('DOCTOR'), wrap(async (req, res) => {
+  const user = authed(req);
+  const { signature } = parse(z.object({ signature: signatureStrokes.nullable() }).strict(), req.body);
+  await prisma.$transaction(async (tx) => {
+    const doctor = await tx.user.findFirst({
+      where: { id: user.id, clinicId: user.clinicId, isActive: true, role: 'DOCTOR' },
+      select: { id: true },
+    });
+    if (!doctor) throw new HttpError(403, 'Doctor account is unavailable');
+    if (signature) {
+      await tx.doctorSignature.upsert({
+        where: { doctorId: doctor.id },
+        create: { doctorId: doctor.id, strokes: signature },
+        update: { strokes: signature },
+      });
+    } else {
+      await tx.doctorSignature.deleteMany({ where: { doctorId: doctor.id } });
+    }
+    await audit(tx, {
+      clinicId: user.clinicId, userId: user.id, action: signature ? 'doctor.signature.save' : 'doctor.signature.remove',
+      entityType: 'User', entityId: doctor.id, ip: clientIp(req),
+    });
+  }, { isolationLevel: 'Serializable' });
+  res.sendStatus(204);
+}));
 
 router.get(
   '/doctors',
@@ -32,16 +71,7 @@ router.get(
     const users = await prisma.user.findMany({
       where: { clinicId: user.clinicId },
       orderBy: { name: 'asc' },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        role: true,
-        specialty: true,
-        registrationNo: true,
-        isActive: true,
-        createdAt: true,
-      },
+      select: { ...staffFields, createdAt: true },
     });
     res.json({ users });
   }),
@@ -60,6 +90,7 @@ router.post(
         role: z.enum(['ADMIN', 'DOCTOR', 'RECEPTIONIST', 'LAB']),
         specialty: z.string().trim().max(120).optional().nullable(),
         registrationNo: z.string().trim().max(80).optional().nullable(),
+        prescriptionPhone: workPhone,
       }),
       req.body,
     );
@@ -69,6 +100,7 @@ router.post(
         data: {
           clinicId: user.clinicId, name: body.name, email: body.email.toLowerCase(), passwordHash,
           role: body.role, specialty: body.specialty || null, registrationNo: body.registrationNo || null,
+          prescriptionPhone: body.role === 'DOCTOR' ? body.prescriptionPhone ?? null : null,
         },
         select: staffFields,
       });
@@ -93,6 +125,7 @@ router.patch(
         role: z.enum(['ADMIN', 'DOCTOR', 'RECEPTIONIST', 'LAB']).optional(),
         specialty: z.string().trim().max(120).optional().nullable(),
         registrationNo: z.string().trim().max(80).optional().nullable(),
+        prescriptionPhone: workPhone,
         isActive: z.boolean().optional(),
         password: password.optional(),
       }),
@@ -113,7 +146,11 @@ router.patch(
       }
       const account = await tx.user.update({
         where: { id: existing.id, clinicId: user.clinicId },
-        data: { name: body.name, role: body.role, specialty: body.specialty, registrationNo: body.registrationNo, isActive: body.isActive, passwordHash },
+        data: {
+          name: body.name, role: body.role, specialty: body.specialty, registrationNo: body.registrationNo,
+          prescriptionPhone: (body.role ?? existing.role) === 'DOCTOR' ? body.prescriptionPhone : null,
+          isActive: body.isActive, passwordHash,
+        },
         select: staffFields,
       });
       if (body.isActive === false || passwordHash || roleChanged) {

@@ -215,7 +215,7 @@ test('doctor reviews, approves and retrieves a prescription from history', async
   await expect(page.getByRole('heading', { name: 'Queue' })).toBeVisible();
   for (const [kind, label] of [
     ['SYMPTOM', 'Fictional fever'], ['DIAGNOSIS', 'Fictional diagnosis entry'],
-    ['MEDICINE', 'Fictional teaching item'], ['LAB_TEST', 'Demo laboratory test'],
+    ['MEDICINE', 'Fictional Brand | Fictional teaching item | 10 mg'], ['LAB_TEST', 'Demo laboratory test'],
   ]) {
     expect((await page.request.put(`/api/catalogue/${kind}`, { data: { labels: [label] } })).ok()).toBeTruthy();
   }
@@ -287,8 +287,12 @@ test('doctor reviews, approves and retrieves a prescription from history', async
   await expect(diagnosis).toHaveValue('Fictional diagnosis');
   await expect(diagnosis).toBeFocused();
   const names = page.getByLabel('Medicine name', { exact: true });
-  await selectSuggestion('Medicine name', 'teaching it', 'Fictional teaching item');
+  await selectSuggestion('Medicine name', 'Fictional Brand', 'Fictional Brand | Fictional teaching item | 10 mg');
+  await expect(page.getByLabel('Brand (optional)', { exact: true })).toHaveValue('Fictional Brand');
+  await expect(page.getByLabel('Strength', { exact: true })).toHaveValue('10 mg');
   await expect(page.getByLabel('Dose', { exact: true })).toHaveValue('');
+  await page.getByText('Examination, clinical notes and treatment plan', { exact: true }).click();
+  await page.getByLabel('Examination', { exact: true }).fill('Fictional examination finding');
   await page.getByLabel('Meal timing').selectOption('AFTER_FOOD');
   await page.getByLabel('Medicine instructions').press('Enter');
   await expect(names.nth(1)).toBeFocused();
@@ -324,12 +328,17 @@ test('doctor reviews, approves and retrieves a prescription from history', async
   await expect(page.getByText('Draft saved.', { exact: true })).toBeVisible();
   await page.reload();
   await expect(names.first()).toHaveValue('Fictional teaching item');
+  await expect(page.getByLabel('Brand (optional)', { exact: true }).first()).toHaveValue('Fictional Brand');
   await page.getByRole('button', { name: 'Review prescription' }).click();
   const review = page.getByRole('dialog', { name: 'Review prescription' });
+  await expect(review.getByText('Examination findings: Fictional examination finding')).toBeVisible();
   await expect(review.getByText('After food')).toBeVisible();
   await expect(review.getByText('Tests: Demo laboratory test')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show payment QR' })).toHaveCount(0);
   await review.getByRole('button', { name: 'Approve and complete' }).click();
   await expect(page.getByRole('link', { name: 'Print prescription v1' })).toBeVisible();
+  await page.getByRole('button', { name: 'Show payment QR' }).click();
+  await expect(page.getByText('Online lab payment is not set up. Please check with the lab.')).toBeVisible();
   await page.getByRole('button', { name: 'Correct record' }).click();
   await diagnosis.fill('Corrected fictional diagnosis');
   await page.getByLabel('Reason for the correction').fill('Fictional wording correction');

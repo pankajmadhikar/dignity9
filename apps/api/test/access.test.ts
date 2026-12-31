@@ -375,7 +375,23 @@ describe('clinic access boundaries', () => {
 
   it('preserves a consultation draft and shares only reviewed reports present when a link was issued', async () => {
     const desk = await login('reception@test.clinic');
-    const doctor = await login('doctor@test.clinic');
+    const admin = await login('admin@test.clinic');
+    const account = {
+      name: 'Dr. Fictional Signer', email: 'signer@test.clinic', password, role: 'DOCTOR',
+      specialty: 'General medicine', registrationNo: 'DEMO-1234', prescriptionPhone: '020 0000 0000',
+    };
+    await desk.post('/api/users').send(account).expect(403);
+    const createdDoctor = (await admin.post('/api/users').send(account).expect(201)).body.user;
+    const doctor = await login(account.email);
+    const signature = [[[75, 85], [115, 45], [155, 95]]];
+    await desk.put('/api/doctor-profile/signature').send({ signature }).expect(403);
+    await doctor.put('/api/doctor-profile/signature').send({ signature, doctorId: 'someone-else' }).expect(400);
+    await doctor.put('/api/doctor-profile/signature').send({ signature }).expect(204);
+    expect((await doctor.get('/api/doctor-profile').expect(200)).body).toMatchObject({
+      name: account.name, registrationNo: account.registrationNo, prescriptionPhone: account.prescriptionPhone, signature,
+    });
+    const otherDoctor = await login('doctor@test.clinic');
+    expect((await otherDoctor.get('/api/doctor-profile').expect(200)).body.signature).toBeNull();
     const lab = await login('lab@test.clinic');
     const created = await desk.post('/api/patients').send({
       fullName: 'Fictional Demo Patient',
@@ -395,17 +411,41 @@ describe('clinic access boundaries', () => {
       expectedUpdatedAt: null,
       symptoms: 'Demo symptom',
       symptomDuration: '2 days',
+      examination: 'Fictional examination finding',
       labTests: ['Demo test'],
-      items: [{ medicineName: 'Fictional teaching item', formulation: 'Tablet', mealTiming: 'AFTER_FOOD' }],
+      items: [{ medicineName: 'Fictional teaching item', brandName: 'Fictional brand', formulation: 'Tablet', mealTiming: 'AFTER_FOOD' }],
     });
     expect(draft.body.consultation.draftLabTests).toEqual(['Demo test']);
+    const paymentPath = `/api/prescriptions/${draft.body.prescriptions[0].id}/lab-payment`;
+    await doctor.get(paymentPath).expect(404);
     const approved = await doctor.post(`/api/visits/${visitId}/finalize`).send({
       expectedUpdatedAt: draft.body.consultation.updatedAt,
       diagnosis: 'Demo only',
     });
     expect(approved.status).toBe(200);
     expect(approved.body.prescriptions[0].items[0].mealTiming).toBe('AFTER_FOOD');
-    expect(approved.body.prescriptions[0].printSnapshot.tests).toEqual(['Demo test']);
+    const approvedId = approved.body.prescriptions[0].id;
+    expect(approved.body.prescriptions[0]).not.toHaveProperty('signedMark');
+    expect(approved.body.prescriptions[0].printSnapshot).toMatchObject({
+      doctorName: account.name,
+      doctorPhone: account.prescriptionPhone,
+      registrationNo: account.registrationNo,
+      chiefComplaint: 'Fictional intake',
+      symptoms: 'Demo symptom',
+      examination: 'Fictional examination finding',
+      vitals: ['Weight 60 kg', 'Height 160 cm'],
+      tests: ['Demo test'],
+      items: [{ medicineName: 'Fictional teaching item', brandName: 'Fictional brand' }],
+      approvedDate: expect.any(String),
+    });
+    await admin.patch(`/api/users/${createdDoctor.id}`).send({ name: 'Updated fictional name', prescriptionPhone: null }).expect(200);
+    await doctor.put('/api/doctor-profile/signature').send({ signature: null }).expect(204);
+    const oldVersion = await prisma.prescription.findUniqueOrThrow({ where: { id: approvedId }, include: { signedMark: true } });
+    expect(oldVersion.printSnapshot).toMatchObject({ doctorName: account.name, doctorPhone: account.prescriptionPhone });
+    expect(oldVersion.signedMark?.strokes).toEqual(signature);
+    await doctor.get(`/api/prescriptions/${approvedId}/pdf`).expect(200).expect('Content-Type', 'application/pdf');
+    await desk.get(paymentPath).expect(403);
+    await doctor.get(paymentPath).expect(200, { payment: null });
     const orderId = approved.body.labOrders[0].id;
     async function upload(name: string) {
       const file = Buffer.from(`%PDF-1.4\n% Fictional ${name}\n%%EOF`);
